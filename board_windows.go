@@ -1,6 +1,32 @@
 package main
 
-import "unsafe"
+import (
+	"syscall"
+	"unsafe"
+)
+
+var shell = syscall.NewLazyDLL("shell32.dll")
+
+func selectedPeer() *session {
+	if current != nil && current.host == "" {
+		return current
+	}
+	return peersByEdge[direction]
+}
+
+func dropFile(handle uintptr) {
+	defer shell.NewProc("DragFinish").Call(handle)
+	query := shell.NewProc("DragQueryFileW")
+	count, _, _ := query.Call(handle, 0xffffffff, 0, 0)
+	if count != 1 {
+		shareNotice("每次请拖入一个文件")
+		return
+	}
+	length, _, _ := query.Call(handle, 0, 0, 0)
+	path := make([]uint16, length+1)
+	query.Call(handle, 0, uintptr(unsafe.Pointer(&path[0])), uintptr(len(path)))
+	sendFileTo(selectedPeer(), syscall.UTF16ToString(path))
+}
 
 // 屏幕卡片是静态子窗口。点按选择方向，拖动已连接设备可以移动或交换位置。
 var screenCards [4]uintptr

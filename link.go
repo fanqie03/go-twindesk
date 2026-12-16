@@ -39,6 +39,8 @@ var errLocalInput = errors.New("本机输入服务不可用")
 type event struct{ Kind, A, B int32 }
 
 type session struct {
+	sharing           atomic.Pointer[exchange]
+	extended          bool
 	position          atomic.Int32
 	stopped           atomic.Bool
 	pinned, candidate string
@@ -93,6 +95,9 @@ func (s *session) runOnce(host string) error {
 	cert, err := identityCertificate()
 	if err == nil {
 		cfg.NextProtos = []string{"twindesk/2", "twindesk/1"}
+		if desktopSharing {
+			cfg.NextProtos = append([]string{"twindesk/3"}, cfg.NextProtos...)
+		}
 		cfg.Certificates = []tls.Certificate{cert}
 	} else if s.pinned != "" {
 		return err
@@ -134,7 +139,8 @@ func (s *session) pair(c *tls.Conn) error {
 		return err
 	}
 	state := c.ConnectionState()
-	if state.NegotiatedProtocol == "twindesk/2" {
+	s.extended = state.NegotiatedProtocol == "twindesk/3"
+	if s.extended || state.NegotiatedProtocol == "twindesk/2" {
 		ok, err := s.verifyPeer(c, state)
 		if err != nil {
 			return err
@@ -179,17 +185,33 @@ func (s *session) pair(c *tls.Conn) error {
 func (s *session) transfer(c net.Conn) error {
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
+	var parts chan payload
+	extended := s.extended
+	if extended {
+		parts = make(chan payload, 2)
+		x := &exchange{ctx: ctx, parts: parts, token: make(chan struct{}, 1)}
+		s.sharing.Store(x)
+		defer s.sharing.Store(nil)
+	}
 	out := make(chan event, 512)
 	in := make(chan event, 512)
 	go func() {
 		defer cancel()
 		var buf [12]byte
+		rx := incoming{peer: s}
+		defer rx.clear()
 		for {
 			c.SetReadDeadline(time.Now().Add(4 * time.Second))
 			if _, err := io.ReadFull(c, buf[:]); err != nil {
 				return
 			}
 			e := decodeFrame(&buf)
+			if extended && e.Kind >= clipText {
+				if err := rx.read(e, c); err != nil {
+					return
+				}
+				continue
+			}
 			if e.Kind == goodbye {
 				s.stopped.Store(true)
 				return
@@ -210,9 +232,13 @@ func (s *session) transfer(c net.Conn) error {
 		var buf [12]byte
 		for {
 			var e event
+			var data []byte
 			select {
 			case <-ctx.Done():
 				return
+			case part := <-parts:
+				data = part.data
+				e = event{Kind: part.kind, A: int32(len(data))}
 			case e = <-out:
 			case <-tick.C:
 			}
@@ -220,6 +246,11 @@ func (s *session) transfer(c net.Conn) error {
 			c.SetWriteDeadline(time.Now().Add(2 * time.Second))
 			if _, err := c.Write(buf[:]); err != nil {
 				return
+			}
+			if len(data) > 0 {
+				if _, err := c.Write(data); err != nil {
+					return
+				}
 			}
 		}
 	}()

@@ -158,7 +158,9 @@ func (p *panel) padButtons() {
 	})
 }
 
+var hasReceiver bool
 var detectTV func(*ui.Signal[bool])
+var desktopTools func(*panel)
 
 // 手机纵向堆叠，平板和横屏采用左右布局。遥控器模式可以手动切换，
 // 避免仅按分辨率把大屏平板识别成电视。
@@ -167,12 +169,18 @@ func (p *panel) view() {
 	size := root.Size()
 	remote := ui.NewSignal(false)
 	if detectTV != nil {
-		detectTV(remote)
+		tv := ui.NewSignal(false)
+		ctx := ui.Current()
+		ui.Watch(tv.Get, func(value, old bool) { ctx.SetSpatialFocus(value); remote.Set(value) })
+		detectTV(tv)
 	}
 	wide := func() bool { return size.Get().Width >= 660 }
 	root.Children(func() {
-		ui.Text("TwinDesk").Style(s.FontSize(26), s.FontWeight(s.Bold))
-		ui.Text(p.status.Get)
+		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(7), s.Height(26), s.Radius(4), s.Background(s.Hex("#19B59D")))
+			ui.Text("TwinDesk").Style(s.FontSize(26), s.FontWeight(s.Bold))
+		})
+		ui.Text(p.status.Get).Style(s.FontSize(16))
 		ui.Show(p.busy.Get, func() {
 			ui.Show(p.verify.Get, func() {
 				ui.PrimaryButton("校验码一致，连接并记住设备").OnClick(func() {
@@ -183,6 +191,9 @@ func (p *panel) view() {
 				})
 			})
 			ui.Button("断开连接").OnClick(p.disconnect)
+			if desktopTools != nil {
+				desktopTools(p)
+			}
 			ui.Show(p.ready.Get, func() {
 				ui.Button(func() string {
 					if remote.Get() {
@@ -200,15 +211,31 @@ func (p *panel) view() {
 				})
 			})
 		}, func() {
-			ui.TextInput(p.host).Placeholder("接收端 IPv4 地址").OnSubmit(p.connect)
-			ui.PrimaryButton("连接并使用触控板").OnClick(p.connect)
-			receiverControls(p)
-			ui.Button("忘记全部可信设备").OnClick(func() {
-				if err := forgetAll(); err != nil {
-					p.status.Set("清除信任失败")
-					return
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Gap(14)).Children(func() {
+				card := s.Of(s.Grow(1), s.Padding(16), s.Gap(12), s.Radius(14), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
+				controls := func() {
+					ui.Column().Style(card).Children(func() {
+						ui.Text("控制电脑").Style(s.FontSize(19), s.FontWeight(s.Bold))
+						ui.TextInput(p.host).Placeholder("接收端 IPv4 地址").OnSubmit(p.connect).Style(s.Width(s.Fill), s.Height(46))
+						ui.PrimaryButton(func() string {
+							if remote.Get() {
+								return "连接并使用遥控器"
+							}
+							return "连接并使用触控板"
+						}).Style(s.Height(48), s.Width(s.Fill)).OnClick(p.connect)
+					})
+					if hasReceiver {
+						ui.Column().Style(card).Children(func() { ui.Text("本机设置").Style(s.FontSize(19), s.FontWeight(s.Bold)); receiverControls(p) })
+					}
 				}
-				p.status.Set("已清除信任")
+				ui.Show(wide, func() { ui.Row().Style(s.Width(s.Fill), s.Gap(18)).Children(controls) }, func() { ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(controls) })
+				ui.Button("忘记全部可信设备").OnClick(func() {
+					if err := forgetAll(); err != nil {
+						p.status.Set("清除信任失败")
+						return
+					}
+					p.status.Set("已清除信任")
+				})
 			})
 		})
 	})
@@ -216,18 +243,21 @@ func (p *panel) view() {
 
 // 遥控器模式把方向键用于光标移动，退出该视图时 MyGo 一并注销快捷键。
 func (p *panel) remotePad() {
-	ui.Text("方向键移动 · 确认键单击 · Esc 返回").Style(s.FontSize(20))
+	ui.Text("方向键移动 · 确认键单击 · 返回键断开").Style(s.FontSize(20))
 	for key, delta := range map[ui.Key]point{ui.KeyLeft: {-22, 0}, ui.KeyRight: {22, 0}, ui.KeyUp: {0, -22}, ui.KeyDown: {0, 22}} {
 		ui.Shortcut(0, key, func() { p.send(event{motion, delta.x, delta.y}) })
 	}
 	ui.Shortcut(0, ui.KeyEnter, func() { p.click(2) })
 	ui.Shortcut(0, ui.KeyEscape, p.disconnect)
-	ui.PrimaryButton("单击").Style(s.Height(60), s.Width(s.Fill)).OnClick(func() { p.click(2) })
+	ui.PrimaryButton("单击").Style(s.Height(60), s.Width(s.Fill)).OnClick(func() { p.click(2) }).AutoFocus()
 }
 func main() {
 	p := &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false)}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { p.disconnect() })
 	mygo.App.WhenReady(func() {
+		if checkDesktopRelease != nil {
+			go checkDesktopRelease(false)
+		}
 		mygo.NewWindow(mygo.WindowOptions{Title: "Go TwinDesk", Width: 420, Height: 620, Content: ui.View(p.view)})
 	})
 	if err := mygo.App.Run(); err != nil {

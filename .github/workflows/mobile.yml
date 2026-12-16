@@ -35,6 +35,14 @@ jobs:
           cp androidinput/resources.gradle ~/.gradle/init.d/twindesk.gradle
           echo "TWINDESK_RES=$PWD/androidinput/res" >> "$GITHUB_ENV"
       - run: mygo build -platform ${{ matrix.platform }}
+      - name: Verify Android TV launch and receiver metadata
+        if: runner.os == 'Linux'
+        run: |
+          apk=$(find dist -name '*.apk' -print -quit)
+          apkanalyzer manifest print "$apk" > "$RUNNER_TEMP/manifest.xml"
+          grep -q 'LEANBACK_LAUNCHER' "$RUNNER_TEMP/manifest.xml"
+          grep -q 'BIND_ACCESSIBILITY_SERVICE' "$RUNNER_TEMP/manifest.xml"
+          grep -q 'android.accessibilityservice' "$RUNNER_TEMP/manifest.xml"
       - name: Build simulator app
         if: runner.os == 'macOS'
         run: |

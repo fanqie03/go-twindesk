@@ -97,6 +97,23 @@ var macKeys = map[int32]uint16{
 }
 
 func init() {
+	hasReceiver = true
+	desktopTools = func(p *panel) {
+		on := ui.NewSignal(clipEnabled.Load())
+		ui.Row().Children(func() {
+			ui.Button(func() string {
+				if on.Get() {
+					return "关闭剪贴板同步"
+				}
+				return "开启剪贴板同步"
+			}).OnClick(func() { on.Set(toggleClipboard(func() *session { return p.link })) })
+			ui.Button("发送或拖入文件").OnClick(func() { chooseFile(p.link) }).OnFileDrop(func(files []string) {
+				if len(files) == 1 {
+					sendFileTo(p.link, files[0])
+				}
+			})
+		})
+	}
 	for i, k := range []uint16{0, 11, 8, 2, 14, 3, 5, 4, 34, 38, 40, 37, 46, 45, 31, 35, 12, 15, 1, 17, 32, 9, 13, 7, 16, 6} {
 		macKeys[65+int32(i)] = k
 	}
@@ -170,6 +187,7 @@ func typeRune(r rune) bool {
 // macOS 仅在用户主动选择接收且授予辅助功能权限后开始监听。
 func receiverControls(p *panel) {
 	physicalControls(p)
+	ui.Button("检查更新").OnClick(func() { go checkRelease(true) })
 	var ips []string
 	list, _ := net.InterfaceAddrs()
 	for _, addr := range list {

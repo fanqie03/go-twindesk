@@ -190,6 +190,9 @@ func hostText() string {
 // 关闭和最小化都进入托盘；退出由托盘菜单显式触发。
 func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	switch msg {
+	case 0x233: // WM_DROPFILES
+		dropFile(w)
+		return 0
 	case 0x201: // WM_LBUTTONDOWN
 		beginDrag()
 	case 0x202: // WM_LBUTTONUP
@@ -312,6 +315,9 @@ func view() {
 	}
 	add("STATIC", "本机", 0, 0x1201, 597, 218, 140, 70)
 	initTray()
+	go checkRelease(false)
+	shell.NewProc("DragAcceptFiles").Call(window, 1)
+	add("STATIC", "拖入文件发送至所选设备 · 右键托盘开启剪贴板同步", 0, 0, 452, 416, 430, 45)
 	if tray != nil {
 		add("STATIC", "关闭窗口收至托盘，右键托盘图标可退出。", 0, 0, 20, 368, 402, 24)
 	}

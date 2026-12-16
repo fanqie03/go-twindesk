@@ -25,6 +25,7 @@ func androidInfo(ctx context.Context) (deviceInfo, error) {
 	return info, err
 }
 func init() {
+	hasReceiver = true
 	detectTV = func(remote *ui.Signal[bool]) {
 		go func() {
 			info, err := androidInfo(context.Background())

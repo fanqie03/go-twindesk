@@ -1,0 +1,193 @@
+package main
+
+import (
+	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"io"
+	"math/big"
+	"net"
+	"strconv"
+	"time"
+)
+
+// TCP 用于加密会话，UDP 同号端口用于局域网发现。
+const port = 24808
+const (
+	heartbeat int32 = iota
+	enter
+	motion
+	button
+	key
+	leave
+)
+
+// enter 的 A 为沿边位置（0~65535），B 为方向；motion 的 A/B 为有符号位移。
+type event struct{ Kind, A, B int32 }
+
+type session struct {
+	direction edge
+	ctx       context.Context
+	cancel    context.CancelFunc
+	confirm   chan struct{}
+	report    func(string, bool)
+}
+
+func certificate() (tls.Certificate, error) {
+	private, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	tmpl := &x509.Certificate{SerialNumber: big.NewInt(1), NotBefore: time.Now().Add(-time.Minute), NotAfter: time.Now().Add(24 * time.Hour), KeyUsage: x509.KeyUsageDigitalSignature}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &private.PublicKey, private)
+	return tls.Certificate{Certificate: [][]byte{der}, PrivateKey: private}, err
+}
+
+func (s *session) open(host string) (net.Conn, error) {
+	if host != "" {
+		d := net.Dialer{Timeout: 6 * time.Second}
+		return d.DialContext(s.ctx, "tcp4", net.JoinHostPort(host, strconv.Itoa(port)))
+	}
+	l, err := net.Listen("tcp4", ":"+strconv.Itoa(port))
+	if err != nil {
+		return nil, err
+	}
+	defer l.Close()
+	defer context.AfterFunc(s.ctx, func() { l.Close() })()
+	// Accept 返回后立即停止公告，避免其他主控继续尝试连接。
+	waiting, stop := context.WithCancel(s.ctx)
+	defer stop()
+	go announce(waiting)
+	s.report("等待主控机连接", false)
+	return l.Accept()
+}
+
+func (s *session) run(host string) error {
+	raw, err := s.open(host)
+	if err != nil {
+		return err
+	}
+	defer raw.Close()
+	defer context.AfterFunc(s.ctx, func() { raw.Close() })()
+	cfg := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"twindesk/1"}}
+	var c *tls.Conn
+	if host == "" {
+		cert, err := certificate()
+		if err != nil {
+			return err
+		}
+		cfg.Certificates = []tls.Certificate{cert}
+		c = tls.Server(raw, cfg)
+	} else {
+		// 使用临时自签证书，两端人工核对本次 TLS 会话导出的校验码。
+		cfg.InsecureSkipVerify = true
+		c = tls.Client(raw, cfg)
+	}
+	if err = s.pair(c); err != nil {
+		return err
+	}
+	s.report("已连接  ·  "+raw.RemoteAddr().String(), false)
+	return s.transfer(c, host != "")
+}
+
+func (s *session) pair(c *tls.Conn) error {
+	c.SetDeadline(time.Now().Add(8 * time.Second))
+	if err := c.HandshakeContext(s.ctx); err != nil {
+		return err
+	}
+	state := c.ConnectionState()
+	if state.NegotiatedProtocol != "twindesk/1" {
+		return errors.New("协议版本不匹配")
+	}
+	code, err := state.ExportKeyingMaterial("EXPORTER-TwinDesk-v1", nil, 4)
+	if err != nil {
+		return err
+	}
+	s.report(fmt.Sprintf("核对两端校验码    %X  %X", code[:2], code[2:]), true)
+	c.SetDeadline(time.Now().Add(time.Minute))
+	select {
+	case <-s.ctx.Done():
+		return s.ctx.Err()
+	case <-time.After(time.Minute):
+		return errors.New("配对超时")
+	case <-s.confirm:
+	}
+	s.report("等待对方确认", false)
+	if _, err = c.Write([]byte{1}); err != nil {
+		return err
+	}
+	var ack [1]byte
+	if _, err = io.ReadFull(c, ack[:]); err != nil {
+		return err
+	}
+	if ack[0] != 1 {
+		return errors.New("配对失败")
+	}
+	return c.SetDeadline(time.Time{})
+}
+
+// 每秒心跳，连续 4 秒收不到数据即释放控制。读写各自复用一个固定长度帧。
+func (s *session) transfer(c net.Conn, controller bool) error {
+	ctx, cancel := context.WithCancel(s.ctx)
+	defer cancel()
+	out := make(chan event, 512)
+	in := make(chan event, 512)
+	go func() {
+		defer cancel()
+		var buf [12]byte
+		for {
+			c.SetReadDeadline(time.Now().Add(4 * time.Second))
+			if _, err := io.ReadFull(c, buf[:]); err != nil {
+				return
+			}
+			e := decodeFrame(&buf)
+			if e.Kind != heartbeat {
+				select {
+				case in <- e:
+				case <-ctx.Done():
+					return
+				}
+			}
+		}
+	}()
+	go func() {
+		defer cancel()
+		tick := time.NewTicker(time.Second)
+		defer tick.Stop()
+		var buf [12]byte
+		for {
+			var e event
+			select {
+			case <-ctx.Done():
+				return
+			case e = <-out:
+			case <-tick.C:
+			}
+			e.encode(&buf)
+			c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			if _, err := c.Write(buf[:]); err != nil {
+				return
+			}
+		}
+	}()
+	if controller {
+		return control(ctx, s.direction, in, out, s.report)
+	}
+	return receive(ctx, in, out)
+}
+
+// 保持旧版 12 字节小端协议，显式编解码避开每次鼠标移动的反射和临时分配。
+func (e event) encode(buf *[12]byte) {
+	binary.LittleEndian.PutUint32(buf[:4], uint32(e.Kind))
+	binary.LittleEndian.PutUint32(buf[4:8], uint32(e.A))
+	binary.LittleEndian.PutUint32(buf[8:], uint32(e.B))
+}
+func decodeFrame(buf *[12]byte) event {
+	return event{int32(binary.LittleEndian.Uint32(buf[:4])), int32(binary.LittleEndian.Uint32(buf[4:8])), int32(binary.LittleEndian.Uint32(buf[8:]))}
+}

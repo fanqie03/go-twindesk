@@ -1,0 +1,8 @@
+{
+  "name": "go-twindesk",
+  "displayName": "Go TwinDesk",
+  "identifier": "io.github.fanqie03.twindesk",
+  "version": "0.3.0",
+  "ios": {"distribution": "unsigned", "infoPlist": {"NSLocalNetworkUsageDescription": "连接你选择的局域网电脑以发送键鼠操作。"}},
+  "macos": {"infoPlist": {"NSLocalNetworkUsageDescription": "在本地网络等待键鼠配对。"}}
+}

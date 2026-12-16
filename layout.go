@@ -9,6 +9,12 @@ import (
 // 方向以主控机为参照。旧版 enter 事件的 B 为 0，仍对应右侧。
 type edge int32
 
+type point struct{ x, y int32 }
+
+func proportional(y, height int32) int32 { return min(height, max(0, y)) * 65535 / height }
+
+func fromRatio(r, height int32) int32 { return min(65535, max(0, r)) * height / 65535 }
+
 const (
 	right edge = iota
 	left

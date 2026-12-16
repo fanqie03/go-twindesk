@@ -47,7 +47,7 @@ func initTray() {
 		log.Print(err)
 		return
 	}
-	disconnectItem = &mygo.MenuItem{Label: "断开连接", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) { disconnect() }}
+	disconnectItem = &mygo.MenuItem{Label: "断开全部连接", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) { disconnect() }}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
 		{Label: "打开 TwinDesk", Click: func(*mygo.MenuItem, *mygo.Window) { showPanel() }},
 		disconnectItem, mygo.Separator(),
@@ -79,7 +79,21 @@ func hidePanel() {
 	emptyWorkingSet.Call(^uintptr(0)) // GetCurrentProcess 伪句柄
 }
 
+func hasPeers() bool {
+	for _, p := range peersByEdge {
+		if p != nil {
+			return true
+		}
+	}
+	return false
+}
+
 func disconnect() {
+	for _, p := range peersByEdge {
+		if p != nil {
+			p.cancel()
+		}
+	}
 	if current != nil {
 		current.cancel()
 	}
@@ -89,7 +103,7 @@ func disconnect() {
 func quit() {
 	closing = true
 	syncDiscovery()
-	if current != nil {
+	if current != nil || hasPeers() {
 		disconnect()
 		return
 	}

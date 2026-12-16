@@ -26,12 +26,18 @@ const (
 	button
 	key
 	leave
+	character
 )
+
+const padMode int32 = -1
 
 // enter 的 A 为沿边位置（0~65535），B 为方向；motion 的 A/B 为有符号位移。
 type event struct{ Kind, A, B int32 }
 
 type session struct {
+	host string
+	// 配对完成后交由平台实现处理，网络层独立管理每个连接的心跳与取消。
+	handle    func(context.Context, <-chan event, chan<- event) error
 	direction edge
 	ctx       context.Context
 	cancel    context.CancelFunc
@@ -93,7 +99,7 @@ func (s *session) run(host string) error {
 		return err
 	}
 	s.report("已连接  ·  "+raw.RemoteAddr().String(), false)
-	return s.transfer(c, host != "")
+	return s.transfer(c)
 }
 
 func (s *session) pair(c *tls.Conn) error {
@@ -133,7 +139,7 @@ func (s *session) pair(c *tls.Conn) error {
 }
 
 // 每秒心跳，连续 4 秒收不到数据即释放控制。读写各自复用一个固定长度帧。
-func (s *session) transfer(c net.Conn, controller bool) error {
+func (s *session) transfer(c net.Conn) error {
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
 	out := make(chan event, 512)
@@ -176,10 +182,7 @@ func (s *session) transfer(c net.Conn, controller bool) error {
 			}
 		}
 	}()
-	if controller {
-		return control(ctx, s.direction, in, out, s.report)
-	}
-	return receive(ctx, in, out)
+	return s.handle(ctx, in, out)
 }
 
 // 保持旧版 12 字节小端协议，显式编解码避开每次鼠标移动的反射和临时分配。

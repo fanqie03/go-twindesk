@@ -33,7 +33,9 @@ var (
 	defaultProc                                          = user.NewProc("DefWindowProcW")
 	window, edit, status, connect, listen, confirm, stop uintptr
 	deviceList, layoutList                               uintptr
-	current                                              *session
+	current                                              *session // 仅用于正在配对的连接或本机接收模式
+	peersByEdge                                          [4]*session
+	connectedList                                        uintptr
 	closing                                              bool
 )
 
@@ -57,20 +59,32 @@ func wide(s string) *uint16 {
 func update(message string, verify bool) {
 	setText.Call(status, uintptr(unsafe.Pointer(wide(message))))
 	var busy, ask uintptr
+	var rows []string
+	for d, peer := range peersByEdge {
+		if peer != nil {
+			rows = append(rows, edgeNames[d]+"  "+peer.host)
+		}
+	}
+	setText.Call(connectedList, uintptr(unsafe.Pointer(wide(strings.Join(rows, "    ")))))
 	if current != nil {
 		busy = 1
 	}
 	if verify {
 		ask = 1
 	}
-	for _, h := range []uintptr{connect, listen, edit, deviceList, layoutList} {
+	for _, h := range []uintptr{connect, edit, deviceList, layoutList} {
 		enable.Call(h, 1-busy)
+	}
+	enable.Call(listen, 1-busy)
+	if len(rows) > 0 {
+		enable.Call(listen, 0)
+		busy = 1
 	}
 	enable.Call(stop, busy)
 	enable.Call(confirm, ask)
 	if tray != nil {
 		tray.SetToolTip("TwinDesk · " + message)
-		disconnectItem.SetEnabled(current != nil)
+		disconnectItem.SetEnabled(busy == 1)
 	}
 	if verify && hidden {
 		showPanel()
@@ -81,8 +95,23 @@ func start(addr string) {
 	if current != nil {
 		return
 	}
+	if addr == "" && hasPeers() {
+		return
+	}
+	if addr != "" {
+		for _, other := range peersByEdge {
+			if other != nil && other.host == addr {
+				update("这台电脑已连接", false)
+				return
+			}
+		}
+		if peersByEdge[direction] != nil {
+			update("该方向已占用，请选择其他方向", false)
+			return
+		}
+	}
 	ctx, cancel := context.WithCancel(context.Background())
-	link := &session{direction: direction, ctx: ctx, cancel: cancel, confirm: make(chan struct{}, 1)}
+	link := &session{host: addr, direction: direction, ctx: ctx, cancel: cancel, confirm: make(chan struct{}, 1)}
 	current = link
 	syncDiscovery()
 	update("正在连接…", false)
@@ -93,6 +122,31 @@ func start(addr string) {
 			}
 		})
 	}
+	link.handle = receive
+	if addr != "" {
+		// 配对串行完成，已在线的方向各自保留独立连接。UI 状态只在主线程更新。
+		link.handle = func(ctx context.Context, in <-chan event, out chan<- event) error {
+			mygo.RunOnMain(func() {
+				if current != link || ctx.Err() != nil {
+					return
+				}
+				peersByEdge[link.direction] = link
+				current = nil
+				update("已连接，可选择其他方向继续添加", false)
+				syncDiscovery()
+			})
+			if ctx.Err() != nil {
+				return nil
+			}
+			return control(ctx, link.direction, in, out, func(msg string, ask bool) {
+				mygo.RunOnMain(func() {
+					if current == nil && peersByEdge[link.direction] == link {
+						update(msg, ask)
+					}
+				})
+			})
+		}
+	}
 	go func() {
 		err := link.run(addr)
 		msg := "已断开"
@@ -102,8 +156,20 @@ func start(addr string) {
 		}
 		cancel()
 		mygo.RunOnMain(func() {
-			current = nil
+			if current == link {
+				current = nil
+			}
+			if peersByEdge[link.direction] == link {
+				peersByEdge[link.direction] = nil
+				msg = edgeNames[link.direction] + "已断开"
+			}
+			if current != nil {
+				return
+			}
 			if closing {
+				if hasPeers() {
+					return
+				}
 				mygo.App.Quit()
 				return
 			}
@@ -160,7 +226,13 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 				}
 			}
 		case stopID:
-			disconnect()
+			if current != nil {
+				current.cancel()
+			} else if peer := peersByEdge[direction]; peer != nil {
+				peer.cancel()
+			} else {
+				update("请选择要断开的方向", false)
+			}
 		}
 		return 0
 	}
@@ -185,7 +257,7 @@ func view() {
 	dpi, _, _ := user.NewProc("GetDpiForSystem").Call()
 	scale := func(v uintptr) uintptr { return v * dpi / 96 }
 	const style = 0xca0000 // caption, system menu, minimize
-	rect := [4]int32{0, 0, int32(scale(442)), int32(scale(416))}
+	rect := [4]int32{0, 0, int32(scale(442)), int32(scale(476))}
 	user.NewProc("AdjustWindowRectExForDpi").Call(uintptr(unsafe.Pointer(&rect)), style, 0, 0, dpi)
 	window, _, err = create.Call(0, atom, uintptr(unsafe.Pointer(wide("TwinDesk   ·   跨机键鼠"))), style, 0x80000000, 0x80000000, uintptr(rect[2]-rect[0]), uintptr(rect[3]-rect[1]), 0, 0, instance, 0)
 	if window == 0 {
@@ -218,8 +290,9 @@ func view() {
 	listen = add("BUTTON", "作为被控机等待连接", listenID, 0, 20, 190, 402, 35)
 	status = add("STATIC", "", 0, 0, 20, 242, 402, 26)
 	confirm = add("BUTTON", "两端校验码一致，允许连接", confirmID, 0, 20, 275, 278, 35)
-	stop = add("BUTTON", "断开", stopID, 0, 308, 275, 114, 35)
+	stop = add("BUTTON", "断开所选", stopID, 0, 308, 275, 114, 35)
 	add("STATIC", "移向对端所在的屏幕边缘切换，按 F12 返回。", 0, 0, 20, 334, 402, 24)
+	connectedList = add("STATIC", "", 0, 0, 20, 402, 402, 65)
 	initTray()
 	if tray != nil {
 		add("STATIC", "关闭窗口收至托盘，右键托盘图标可退出。", 0, 0, 20, 368, 402, 24)

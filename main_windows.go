@@ -57,6 +57,7 @@ func wide(s string) *uint16 {
 }
 
 func update(message string, verify bool) {
+	refreshBoard()
 	setText.Call(status, uintptr(unsafe.Pointer(wide(message))))
 	var busy, ask uintptr
 	var rows []string
@@ -113,11 +114,12 @@ func start(addr string) {
 	ctx, cancel := context.WithCancel(context.Background())
 	link := &session{host: addr, direction: direction, ctx: ctx, cancel: cancel, confirm: make(chan struct{}, 1)}
 	current = link
+	link.position.Store(int32(direction))
 	syncDiscovery()
 	update("正在连接…", false)
 	link.report = func(msg string, ask bool) {
 		mygo.RunOnMain(func() {
-			if current == link && ctx.Err() == nil {
+			if ctx.Err() == nil && (current == link || (current == nil && peersByEdge[link.direction] == link)) {
 				update(msg, ask)
 			}
 		})
@@ -127,7 +129,7 @@ func start(addr string) {
 		// 配对串行完成，已在线的方向各自保留独立连接。UI 状态只在主线程更新。
 		link.handle = func(ctx context.Context, in <-chan event, out chan<- event) error {
 			mygo.RunOnMain(func() {
-				if current != link || ctx.Err() != nil {
+				if ctx.Err() != nil || peersByEdge[link.direction] == link || current != link {
 					return
 				}
 				peersByEdge[link.direction] = link
@@ -138,7 +140,7 @@ func start(addr string) {
 			if ctx.Err() != nil {
 				return nil
 			}
-			return control(ctx, link.direction, in, out, func(msg string, ask bool) {
+			return control(ctx, link, in, out, func(msg string, ask bool) {
 				mygo.RunOnMain(func() {
 					if current == nil && peersByEdge[link.direction] == link {
 						update(msg, ask)
@@ -188,6 +190,14 @@ func hostText() string {
 // 关闭和最小化都进入托盘；退出由托盘菜单显式触发。
 func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	switch msg {
+	case 0x201: // WM_LBUTTONDOWN
+		beginDrag()
+	case 0x202: // WM_LBUTTONUP
+		if dragging.valid() {
+			finishDrag()
+		}
+	case 0x215: // WM_CAPTURECHANGED
+		dragging = -1
 	case 0x10: // WM_CLOSE
 		if tray == nil {
 			quit()
@@ -257,7 +267,7 @@ func view() {
 	dpi, _, _ := user.NewProc("GetDpiForSystem").Call()
 	scale := func(v uintptr) uintptr { return v * dpi / 96 }
 	const style = 0xca0000 // caption, system menu, minimize
-	rect := [4]int32{0, 0, int32(scale(442)), int32(scale(476))}
+	rect := [4]int32{0, 0, int32(scale(894)), int32(scale(476))}
 	user.NewProc("AdjustWindowRectExForDpi").Call(uintptr(unsafe.Pointer(&rect)), style, 0, 0, dpi)
 	window, _, err = create.Call(0, atom, uintptr(unsafe.Pointer(wide("TwinDesk   ·   跨机键鼠"))), style, 0x80000000, 0x80000000, uintptr(rect[2]-rect[0]), uintptr(rect[3]-rect[1]), 0, 0, instance, 0)
 	if window == 0 {
@@ -289,16 +299,28 @@ func view() {
 	sendMessage.Call(layoutList, cbSetCurSel, uintptr(direction), 0)
 	listen = add("BUTTON", "作为被控机等待连接", listenID, 0, 20, 190, 402, 35)
 	status = add("STATIC", "", 0, 0, 20, 242, 402, 26)
-	confirm = add("BUTTON", "两端校验码一致，允许连接", confirmID, 0, 20, 275, 278, 35)
+	confirm = add("BUTTON", "校验码一致，连接并记住设备", confirmID, 0, 20, 275, 278, 35)
 	stop = add("BUTTON", "断开所选", stopID, 0, 308, 275, 114, 35)
 	add("STATIC", "移向对端所在的屏幕边缘切换，按 F12 返回。", 0, 0, 20, 334, 402, 24)
 	connectedList = add("STATIC", "", 0, 0, 20, 402, 402, 65)
+	add("STATIC", "屏幕排列", 0, 0, 460, 20, 390, 28)
+	add("STATIC", "点击选择方向，拖动已连接的电脑可交换位置。", 0, 0, 460, 56, 418, 30)
+	// 禁用子窗口本身的鼠标命中，让父窗口统一处理拖放和捕获丢失。
+	const cardStyle = 0x08001001
+	for i, pos := range [4][2]uintptr{{746, 218}, {448, 218}, {597, 316}, {597, 120}} {
+		screenCards[i] = add("STATIC", "", 0, cardStyle, pos[0], pos[1], 140, 70)
+	}
+	add("STATIC", "本机", 0, 0x1201, 597, 218, 140, 70)
 	initTray()
 	if tray != nil {
 		add("STATIC", "关闭窗口收至托盘，右键托盘图标可退出。", 0, 0, 20, 368, 402, 24)
 	}
 	update("准备连接", false)
 	syncDiscovery()
+	if tray != nil && mygo.App.WasOpenedAtLogin() {
+		hidePanel()
+		return
+	}
 	user.NewProc("ShowWindow").Call(window, 5)
 	user.NewProc("SetFocus").Call(edit)
 	debug.FreeOSMemory()

@@ -14,6 +14,7 @@ import (
 	"math/big"
 	"net"
 	"strconv"
+	"sync/atomic"
 	"time"
 )
 
@@ -27,15 +28,21 @@ const (
 	key
 	leave
 	character
+	goodbye
 )
 
 const padMode int32 = -1
+
+var errLocalInput = errors.New("本机输入服务不可用")
 
 // enter 的 A 为沿边位置（0~65535），B 为方向；motion 的 A/B 为有符号位移。
 type event struct{ Kind, A, B int32 }
 
 type session struct {
-	host string
+	position          atomic.Int32
+	stopped           atomic.Bool
+	pinned, candidate string
+	host              string
 	// 配对完成后交由平台实现处理，网络层独立管理每个连接的心跳与取消。
 	handle    func(context.Context, <-chan event, chan<- event) error
 	direction edge
@@ -74,21 +81,32 @@ func (s *session) open(host string) (net.Conn, error) {
 	return l.Accept()
 }
 
-func (s *session) run(host string) error {
+func (s *session) runOnce(host string) error {
 	raw, err := s.open(host)
 	if err != nil {
 		return err
 	}
 	defer raw.Close()
-	defer context.AfterFunc(s.ctx, func() { raw.Close() })()
+	stopHandshake := context.AfterFunc(s.ctx, func() { raw.Close() })
+	defer stopHandshake()
 	cfg := &tls.Config{MinVersion: tls.VersionTLS13, NextProtos: []string{"twindesk/1"}}
+	cert, err := identityCertificate()
+	if err == nil {
+		cfg.NextProtos = []string{"twindesk/2", "twindesk/1"}
+		cfg.Certificates = []tls.Certificate{cert}
+	} else if s.pinned != "" {
+		return err
+	}
 	var c *tls.Conn
 	if host == "" {
-		cert, err := certificate()
 		if err != nil {
-			return err
+			cert, err = certificate()
+			if err != nil {
+				return err
+			}
+			cfg.Certificates = []tls.Certificate{cert}
 		}
-		cfg.Certificates = []tls.Certificate{cert}
+		cfg.ClientAuth = tls.RequestClientCert
 		c = tls.Server(raw, cfg)
 	} else {
 		// 使用临时自签证书，两端人工核对本次 TLS 会话导出的校验码。
@@ -98,8 +116,16 @@ func (s *session) run(host string) error {
 	if err = s.pair(c); err != nil {
 		return err
 	}
+	stopHandshake()
 	s.report("已连接  ·  "+raw.RemoteAddr().String(), false)
-	return s.transfer(c)
+	err = s.transfer(c)
+	if s.ctx.Err() != nil && s.pinned != "" {
+		var buf [12]byte
+		event{Kind: goodbye}.encode(&buf)
+		c.SetWriteDeadline(time.Now().Add(350 * time.Millisecond))
+		c.Write(buf[:])
+	}
+	return err
 }
 
 func (s *session) pair(c *tls.Conn) error {
@@ -108,7 +134,15 @@ func (s *session) pair(c *tls.Conn) error {
 		return err
 	}
 	state := c.ConnectionState()
-	if state.NegotiatedProtocol != "twindesk/1" {
+	if state.NegotiatedProtocol == "twindesk/2" {
+		ok, err := s.verifyPeer(c, state)
+		if err != nil {
+			return err
+		}
+		if ok {
+			return c.SetDeadline(time.Time{})
+		}
+	} else if s.pinned != "" || state.NegotiatedProtocol != "twindesk/1" {
 		return errors.New("协议版本不匹配")
 	}
 	code, err := state.ExportKeyingMaterial("EXPORTER-TwinDesk-v1", nil, 4)
@@ -135,6 +169,9 @@ func (s *session) pair(c *tls.Conn) error {
 	if ack[0] != 1 {
 		return errors.New("配对失败")
 	}
+	if err := s.remember(); err != nil {
+		return err
+	}
 	return c.SetDeadline(time.Time{})
 }
 
@@ -153,6 +190,10 @@ func (s *session) transfer(c net.Conn) error {
 				return
 			}
 			e := decodeFrame(&buf)
+			if e.Kind == goodbye {
+				s.stopped.Store(true)
+				return
+			}
 			if e.Kind != heartbeat {
 				select {
 				case in <- e:
@@ -182,7 +223,10 @@ func (s *session) transfer(c net.Conn) error {
 			}
 		}
 	}()
-	return s.handle(ctx, in, out)
+	if err := s.handle(ctx, in, out); err != nil {
+		return errors.Join(errLocalInput, err)
+	}
+	return nil
 }
 
 // 保持旧版 12 字节小端协议，显式编解码避开每次鼠标移动的反射和临时分配。

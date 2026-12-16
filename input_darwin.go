@@ -43,6 +43,7 @@ func initQuartz() error {
 	} {
 		purego.RegisterLibFunc(fn, lib, symbol)
 	}
+	loadTap(lib)
 	return nil
 }
 func bounds() point {
@@ -168,6 +169,7 @@ func typeRune(r rune) bool {
 
 // macOS 仅在用户主动选择接收且授予辅助功能权限后开始监听。
 func receiverControls(p *panel) {
+	physicalControls(p)
 	var ips []string
 	list, _ := net.InterfaceAddrs()
 	for _, addr := range list {

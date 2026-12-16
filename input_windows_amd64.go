@@ -106,7 +106,7 @@ func idleKeys() bool {
 }
 
 // 切换前检查屏幕边缘，跨屏后才安装键鼠钩子。线程退出时始终恢复光标。
-func control(ctx context.Context, direction edge, in <-chan event, out chan<- event, report func(string, bool)) error {
+func control(ctx context.Context, link *session, in <-chan event, out chan<- event, report func(string, bool)) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
 	timer, _, err := user.NewProc("SetTimer").Call(0, 0, 20, 0)
@@ -135,6 +135,7 @@ func control(ctx context.Context, direction edge, in <-chan event, out chan<- ev
 	}
 	defer reset()
 	armed := false
+	direction := edge(link.position.Load())
 	var msg [48]byte
 	for {
 		ok, _, err := getMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
@@ -173,6 +174,11 @@ func control(ctx context.Context, direction edge, in <-chan event, out chan<- ev
 		if controlling.Load() {
 			armed = false
 			continue
+		}
+		// 只在本地控制时采用新布局，保证一次跨屏往返使用同一条边。
+		if nextEdge := edge(link.position.Load()); nextEdge != direction {
+			direction = nextEdge
+			armed = false
 		}
 		p, valid := cursor()
 		if !valid {

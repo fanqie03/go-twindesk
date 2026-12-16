@@ -49,8 +49,27 @@ func initTray() {
 	}
 	disconnectItem = &mygo.MenuItem{Label: "断开全部连接", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) { disconnect() }}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "登录时启动", Type: mygo.MenuItemCheckbox, Checked: mygo.App.OpenAtLogin(), Click: func(item *mygo.MenuItem, _ *mygo.Window) {
+			if err := mygo.App.SetOpenAtLogin(item.Checked); err != nil {
+				item.SetChecked(mygo.App.OpenAtLogin())
+				showPanel()
+				update("无法设置登录启动", false)
+			}
+		}},
 		{Label: "打开 TwinDesk", Click: func(*mygo.MenuItem, *mygo.Window) { showPanel() }},
-		disconnectItem, mygo.Separator(),
+		disconnectItem,
+		{Label: "忘记全部可信设备", Click: func(*mygo.MenuItem, *mygo.Window) {
+			showPanel()
+			if current != nil || hasPeers() {
+				update("请先断开全部连接后再清除信任", false)
+				return
+			}
+			if err := forgetAll(); err != nil {
+				update("清除信任失败", false)
+				return
+			}
+			update("已清除信任，下次连接需要重新配对", false)
+		}}, mygo.Separator(),
 		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { quit() }},
 	})
 	tray.OnClick(showPanel)

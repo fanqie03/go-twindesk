@@ -71,6 +71,7 @@ func (p *panel) connect() {
 	p.start(addr, func(ctx context.Context, in <-chan event, out chan<- event) error {
 		out <- event{enter, 0, padMode}
 		mygo.RunOnMain(func() { p.queue = out; p.ready.Set(true) })
+		defer mygo.RunOnMain(func() { p.queue = nil; p.ready.Set(false) })
 		select {
 		case <-ctx.Done():
 		case <-in:
@@ -106,7 +107,7 @@ func (p *panel) submit() {
 	}
 	p.text.Set("")
 }
-func (p *panel) pad() {
+func (p *panel) touchSurface() {
 	var startX, startY, lastX, lastY float32
 	var tracking, moved bool
 	ui.Box().Style(s.Width(s.Fill), s.Grow(1), s.Radius(14), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border), s.Align(s.Center), s.Justify(s.Center)).OnPointer(func(e ui.PointerEvent) {
@@ -137,6 +138,9 @@ func (p *panel) pad() {
 			tracking = false
 		}
 	}).Children(func() { ui.Text("滑动移动指针，轻点单击").Style(s.TextColor(s.Palette.TextMuted)) })
+}
+
+func (p *panel) padButtons() {
 	ui.Row().Style(s.Gap(8)).Children(func() {
 		ui.Button("左键").OnClick(func() { p.click(2) })
 		ui.Button("右键").OnClick(func() { p.click(8) })
@@ -153,13 +157,20 @@ func (p *panel) pad() {
 		ui.Button("Esc").OnClick(func() { p.press(27) })
 	})
 }
+
+// 手机纵向堆叠，平板和横屏采用左右布局。遥控器模式可以手动切换，
+// 避免仅按分辨率把大屏平板识别成电视。
 func (p *panel) view() {
-	ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(48, 18, 30, 18), s.Gap(14)).Children(func() {
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(28, 16, 18, 16), s.Gap(10))
+	size := root.Size()
+	remote := ui.NewSignal(false)
+	wide := func() bool { return size.Get().Width >= 660 }
+	root.Children(func() {
 		ui.Text("TwinDesk").Style(s.FontSize(26), s.FontWeight(s.Bold))
 		ui.Text(p.status.Get)
 		ui.Show(p.busy.Get, func() {
 			ui.Show(p.verify.Get, func() {
-				ui.PrimaryButton("两端校验码一致，允许连接").OnClick(func() {
+				ui.PrimaryButton("校验码一致，连接并记住设备").OnClick(func() {
 					if p.link != nil && p.verify.Get() {
 						p.verify.Set(false)
 						p.link.confirm <- struct{}{}
@@ -167,13 +178,46 @@ func (p *panel) view() {
 				})
 			})
 			ui.Button("断开连接").OnClick(p.disconnect)
-			ui.Show(p.ready.Get, p.pad)
+			ui.Show(p.ready.Get, func() {
+				ui.Button(func() string {
+					if remote.Get() {
+						return "切换到触控板"
+					}
+					return "使用电视遥控器"
+				}).OnClick(func() { remote.Set(!remote.Get()) })
+				ui.Show(remote.Get, p.remotePad, func() {
+					ui.Show(wide, func() {
+						ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(16)).Children(func() {
+							ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(p.touchSurface)
+							ui.Column().Style(s.Width(312), s.Gap(14)).Children(p.padButtons)
+						})
+					}, func() { p.touchSurface(); p.padButtons() })
+				})
+			})
 		}, func() {
 			ui.TextInput(p.host).Placeholder("接收端 IPv4 地址").OnSubmit(p.connect)
 			ui.PrimaryButton("连接并使用触控板").OnClick(p.connect)
 			receiverControls(p)
+			ui.Button("忘记全部可信设备").OnClick(func() {
+				if err := forgetAll(); err != nil {
+					p.status.Set("清除信任失败")
+					return
+				}
+				p.status.Set("已清除信任")
+			})
 		})
 	})
+}
+
+// 遥控器模式把方向键用于光标移动，退出该视图时 MyGo 一并注销快捷键。
+func (p *panel) remotePad() {
+	ui.Text("方向键移动 · 确认键单击 · Esc 返回").Style(s.FontSize(20))
+	for key, delta := range map[ui.Key]point{ui.KeyLeft: {-22, 0}, ui.KeyRight: {22, 0}, ui.KeyUp: {0, -22}, ui.KeyDown: {0, 22}} {
+		ui.Shortcut(0, key, func() { p.send(event{motion, delta.x, delta.y}) })
+	}
+	ui.Shortcut(0, ui.KeyEnter, func() { p.click(2) })
+	ui.Shortcut(0, ui.KeyEscape, p.disconnect)
+	ui.PrimaryButton("单击").Style(s.Height(60), s.Width(s.Fill)).OnClick(func() { p.click(2) })
 }
 func main() {
 	p := &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false)}

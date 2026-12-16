@@ -42,7 +42,7 @@ func checkRelease(manual bool) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 25*time.Second)
 	defer cancel()
-	raw, err := exec.CommandContext(ctx, "gh", "api", "repos/"+repo+"/releases/latest").Output()
+	raw, err := githubCommand(ctx, "api", "repos/"+repo+"/releases/latest").Output()
 	if err != nil {
 		if manual {
 			shareNotice("请确认已通过 GitHub CLI 登录、有私有库访问权限且仓库存在正式 Release。")
@@ -142,14 +142,21 @@ func installRelease(id int64, digest string, size int64) error {
 		return err
 	}
 	// 两步替换在同一卷完成，安装失败时还原原始程序。保留可恢复的备份路径。
+	return swapApplication(src, target)
+}
+
+func swapApplication(src, target string) error {
 	backup := target + ".previous"
-	if _, err := os.Stat(backup); err == nil {
-		return errors.New("请先移走旧备份 " + backup)
-	}
-	if err = os.Rename(target, backup); err != nil {
+	if _, err := os.Lstat(backup); err == nil {
+		// 保留旧备份，重复升级使用独立路径，避免覆盖用户文件。
+		backup = fmt.Sprintf("%s.previous-%d", target, time.Now().UnixNano())
+	} else if !os.IsNotExist(err) {
 		return err
 	}
-	if err = os.Rename(src, target); err != nil {
+	if err := os.Rename(target, backup); err != nil {
+		return err
+	}
+	if err := os.Rename(src, target); err != nil {
 		return errors.Join(err, os.Rename(backup, target))
 	}
 	return nil

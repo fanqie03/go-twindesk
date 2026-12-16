@@ -2,16 +2,25 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"image"
 	"image/color"
 	"image/draw"
 	"image/png"
 	"log"
+	"os/exec"
 	"runtime/debug"
 	"syscall"
 
 	"github.com/egoist/mygo"
 )
+
+// GUI 进程调用 gh 时不弹出额外控制台。
+func githubCommand(ctx context.Context, args ...string) *exec.Cmd {
+	cmd := exec.CommandContext(ctx, "gh", args...)
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
+	return cmd
+}
 
 var (
 	tray            *mygo.Tray

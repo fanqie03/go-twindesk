@@ -57,7 +57,7 @@ func wide(s string) *uint16 {
 }
 
 func update(message string, verify bool) {
-	refreshBoard()
+	redrawCards()
 	setText.Call(status, uintptr(unsafe.Pointer(wide(message))))
 	var busy, ask uintptr
 	var rows []string
@@ -190,6 +190,22 @@ func hostText() string {
 // 关闭和最小化都进入托盘；退出由托盘菜单显式触发。
 func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	switch msg {
+	case 0x8001: // 另一次启动请求显示已在后台的窗口。
+		showPanel()
+		return 0
+	case 0x2b: // WM_DRAWITEM
+		if w >= cardID && w <= centerID && l != 0 {
+			var item drawItem
+			copyDrawItem.Call(uintptr(unsafe.Pointer(&item)), l, unsafe.Sizeof(item))
+			if uintptr(item.id) == w {
+				paintCard(&item)
+			}
+			return 1
+		}
+	case 0x138: // WM_CTLCOLORSTATIC
+		gdi.NewProc("SetBkColor").Call(w, canvasColor)
+		setColor.Call(w, inkColor)
+		return solid(w, canvasColor)
 	case 0x233: // WM_DROPFILES
 		dropFile(w)
 		return 0
@@ -254,6 +270,13 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 }
 
 func view() {
+	previous, _, _ := user.NewProc("FindWindowW").Call(uintptr(unsafe.Pointer(wide("TwinDeskPanelV4"))), 0)
+	if previous != 0 {
+		user.NewProc("PostMessageW").Call(previous, 0x8001, 0, 0)
+		mygo.App.Quit()
+		return
+	}
+	canvas, _, _ := gdi.NewProc("CreateSolidBrush").Call(canvasColor)
 	instance, _, _ := syscall.NewLazyDLL("kernel32.dll").NewProc("GetModuleHandleW").Call(0)
 	arrow, _, _ := user.NewProc("LoadCursorW").Call(0, 32512)
 	class := struct {
@@ -262,12 +285,13 @@ func view() {
 		classExtra, windowExtra       int32
 		instance, icon, cursor, brush uintptr
 		menu, name                    *uint16
-	}{proc: syscall.NewCallback(windowProc), instance: instance, cursor: arrow, brush: 16, name: wide("TwinDeskPanel")}
+	}{proc: syscall.NewCallback(windowProc), instance: instance, cursor: arrow, brush: canvas, name: wide("TwinDeskPanelV4")}
 	atom, _, err := user.NewProc("RegisterClassW").Call(uintptr(unsafe.Pointer(&class)))
 	if atom == 0 {
 		log.Fatal(err)
 	}
 	dpi, _, _ := user.NewProc("GetDpiForSystem").Call()
+	windowDPI = dpi
 	scale := func(v uintptr) uintptr { return v * dpi / 96 }
 	const style = 0xca0000 // caption, system menu, minimize
 	rect := [4]int32{0, 0, int32(scale(894)), int32(scale(476))}
@@ -277,6 +301,8 @@ func view() {
 		log.Fatal(err)
 	}
 	font, _, _ := syscall.NewLazyDLL("gdi32.dll").NewProc("CreateFontW").Call(0-scale(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
+	regularFont = font
+	titleFont, _, _ = gdi.NewProc("CreateFontW").Call(0-scale(18), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 	add := func(kind, label string, id, flags, x, y, width, height uintptr) uintptr {
 		h, _, err := create.Call(0, uintptr(unsafe.Pointer(wide(kind))), uintptr(unsafe.Pointer(wide(label))), 0x50000000|flags, scale(x), scale(y), scale(width), scale(height), window, id, instance, 0)
 		if h == 0 {
@@ -306,14 +332,15 @@ func view() {
 	stop = add("BUTTON", "断开所选", stopID, 0, 308, 275, 114, 35)
 	add("STATIC", "移向对端所在的屏幕边缘切换，按 F12 返回。", 0, 0, 20, 334, 402, 24)
 	connectedList = add("STATIC", "", 0, 0, 20, 402, 402, 65)
-	add("STATIC", "屏幕排列", 0, 0, 460, 20, 390, 28)
+	header := add("STATIC", "屏幕排列", 0, 0, 460, 20, 390, 28)
+	sendMessage.Call(header, 0x30, titleFont, 1)
 	add("STATIC", "点击选择方向，拖动已连接的电脑可交换位置。", 0, 0, 460, 56, 418, 30)
 	// 禁用子窗口本身的鼠标命中，让父窗口统一处理拖放和捕获丢失。
-	const cardStyle = 0x08001001
+	const cardStyle = 0x0800000d
 	for i, pos := range [4][2]uintptr{{746, 218}, {448, 218}, {597, 316}, {597, 120}} {
-		screenCards[i] = add("STATIC", "", 0, cardStyle, pos[0], pos[1], 140, 70)
+		screenCards[i] = add("STATIC", "", cardID+uintptr(i), cardStyle, pos[0], pos[1], 140, 70)
 	}
-	add("STATIC", "本机", 0, 0x1201, 597, 218, 140, 70)
+	centerCard = add("STATIC", "本机", centerID, cardStyle, 597, 218, 140, 70)
 	initTray()
 	go checkRelease(false)
 	shell.NewProc("DragAcceptFiles").Call(window, 1)

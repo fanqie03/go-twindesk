@@ -32,21 +32,6 @@ func dropFile(handle uintptr) {
 var screenCards [4]uintptr
 var dragging edge = -1
 
-func refreshBoard() {
-	for i, card := range screenCards {
-		label := edgeNames[i]
-		if edge(i) == direction {
-			label = "● " + label
-		}
-		if peer := peersByEdge[i]; peer != nil {
-			label += "\r\n" + peer.host
-		} else {
-			label += "\r\n空闲"
-		}
-		setText.Call(card, uintptr(unsafe.Pointer(wide(label))))
-	}
-}
-
 func cardAtCursor() edge {
 	p, ok := cursor()
 	if !ok {
@@ -69,16 +54,25 @@ func beginDrag() {
 	dragging = cardAtCursor()
 	if dragging.valid() {
 		user.NewProc("SetCapture").Call(window)
+		redrawCards()
 	}
 }
 
 func finishDrag() {
 	from, to := dragging, cardAtCursor()
 	dragging = -1
+	redrawCards()
 	user.NewProc("ReleaseCapture").Call()
 	if !from.valid() || !to.valid() || current != nil || controlling.Load() {
 		return
 	}
+	movePeer(from, to)
+	sendMessage.Call(layoutList, cbSetCurSel, uintptr(to), 0)
+	selectDirection()
+}
+
+// 主线程负责更新方向表，输入线程从原子字段读取最新选择。
+func movePeer(from, to edge) {
 	if from != to && peersByEdge[from] != nil {
 		peersByEdge[from], peersByEdge[to] = peersByEdge[to], peersByEdge[from]
 		for _, d := range []edge{from, to} {
@@ -88,6 +82,4 @@ func finishDrag() {
 			}
 		}
 	}
-	sendMessage.Call(layoutList, cbSetCurSel, uintptr(to), 0)
-	selectDirection()
 }

@@ -9,10 +9,21 @@ import (
 	"github.com/egoist/mygo"
 	"github.com/egoist/mygo/ui"
 	"net"
+	"os/exec"
 	"runtime"
 	"strings"
 	"time"
 )
+
+// 从 Finder 启动时 PATH 可能不含 Homebrew 安装目录。
+func githubCommand(ctx context.Context, args ...string) *exec.Cmd {
+	for _, path := range []string{"gh", "/opt/homebrew/bin/gh", "/usr/local/bin/gh"} {
+		if exe, err := exec.LookPath(path); err == nil {
+			return exec.CommandContext(ctx, exe, args...)
+		}
+	}
+	return exec.CommandContext(ctx, "gh", args...)
+}
 
 // 事件源只在跨屏期间启用，所有回调在同一个已锁定的 CFRunLoop 线程运行。
 var quartz struct {

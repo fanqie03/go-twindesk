@@ -11,6 +11,9 @@ jobs:
           - runner: ubuntu-latest
             platform: android/arm64
             name: android-arm64
+          - runner: ubuntu-latest
+            platform: android/arm
+            name: android-arm
           - runner: macos-latest
             platform: ios
             name: ios-unsigned
@@ -39,7 +42,8 @@ jobs:
         if: runner.os == 'Linux'
         run: |
           apk=$(find dist -name '*.apk' -print -quit)
-          apkanalyzer manifest print "$apk" > "$RUNNER_TEMP/manifest.xml"
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
+          "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.xml"
           grep -q 'LEANBACK_LAUNCHER' "$RUNNER_TEMP/manifest.xml"
           grep -q 'BIND_ACCESSIBILITY_SERVICE' "$RUNNER_TEMP/manifest.xml"
           grep -q 'android.accessibilityservice' "$RUNNER_TEMP/manifest.xml"

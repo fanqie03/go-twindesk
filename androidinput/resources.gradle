@@ -1,0 +1,6 @@
+// MyGo 插件清单支持服务声明，额外的服务配置资源由应用模块编译。
+allprojects { project ->
+    project.pluginManager.withPlugin('com.android.application') {
+        project.android.sourceSets.main.res.srcDir(System.getenv('TWINDESK_RES'))
+    }
+}

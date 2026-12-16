@@ -158,12 +158,17 @@ func (p *panel) padButtons() {
 	})
 }
 
+var detectTV func(*ui.Signal[bool])
+
 // 手机纵向堆叠，平板和横屏采用左右布局。遥控器模式可以手动切换，
 // 避免仅按分辨率把大屏平板识别成电视。
 func (p *panel) view() {
 	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(28, 16, 18, 16), s.Gap(10))
 	size := root.Size()
 	remote := ui.NewSignal(false)
+	if detectTV != nil {
+		detectTV(remote)
+	}
 	wide := func() bool { return size.Get().Width >= 660 }
 	root.Children(func() {
 		ui.Text("TwinDesk").Style(s.FontSize(26), s.FontWeight(s.Bold))

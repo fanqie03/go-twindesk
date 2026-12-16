@@ -28,6 +28,12 @@ jobs:
           java-version: '21'
       - name: Install matching MyGo CLI
         run: go install github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)
+      - name: Include receiver service resources
+        if: runner.os == 'Linux'
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp androidinput/resources.gradle ~/.gradle/init.d/twindesk.gradle
+          echo "TWINDESK_RES=$PWD/androidinput/res" >> "$GITHUB_ENV"
       - run: mygo build -platform ${{ matrix.platform }}
       - name: Build simulator app
         if: runner.os == 'macOS'

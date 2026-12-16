@@ -10,10 +10,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"github.com/egoist/mygo"
 	"io"
 	"math/big"
 	"os"
 	"path/filepath"
+	"runtime"
 	"sync"
 	"time"
 )
@@ -23,6 +25,9 @@ var identityMu sync.Mutex
 
 func configDir() (string, error) {
 	root, err := os.UserConfigDir()
+	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+		root, err = mygo.App.Path(mygo.PathUserData)
+	}
 	if err != nil {
 		return "", err
 	}

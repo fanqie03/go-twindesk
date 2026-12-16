@@ -1,0 +1,142 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net"
+	"net/netip"
+	"os"
+	"slices"
+	"strings"
+	"syscall"
+	"time"
+	"unicode"
+	"unicode/utf8"
+)
+
+const (
+	beaconPrefix   = "GoTwinDesk/1 "
+	beaconInterval = 3 * time.Second
+	peerTTL        = 4 * beaconInterval
+	maxPeers       = 64
+)
+
+type peer struct {
+	ip   netip.Addr
+	name string
+}
+
+// 按网卡计算子网广播地址，避免多网卡机器仅在默认路由上广播。
+func broadcastAddress(n *net.IPNet) net.IP {
+	ip := n.IP.To4()
+	ones, bits := n.Mask.Size()
+	if ip == nil || !ip.IsPrivate() || bits != 32 || ones < 1 || ones > 30 {
+		return nil
+	}
+	result := make(net.IP, 4)
+	for i, b := range ip {
+		result[i] = b | ^n.Mask[i]
+	}
+	return result
+}
+
+// 只有等待连接的接收端发送公告。广播失败时 TCP 手动连接仍然可用。
+func announce(ctx context.Context) {
+	name, _ := os.Hostname()
+	if name == "" {
+		name = "TwinDesk"
+	}
+	packet := []byte(beaconPrefix + name)
+	socket, err := net.ListenUDP("udp4", nil)
+	if err != nil {
+		return
+	}
+	defer socket.Close()
+	tick := time.NewTicker(beaconInterval)
+	defer tick.Stop()
+	for ctx.Err() == nil {
+		addresses, _ := net.InterfaceAddrs()
+		for _, addr := range addresses {
+			subnet, ok := addr.(*net.IPNet)
+			if !ok {
+				continue
+			}
+			dest := broadcastAddress(subnet)
+			if dest == nil {
+				continue
+			}
+			socket.WriteToUDP(packet, &net.UDPAddr{IP: dest, Port: port})
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+// 公告只提供显示名。连接地址取自 UDP 源地址，身份由后续 TLS 配对确认。
+func parsePeer(packet []byte, ip netip.Addr) (peer, bool) {
+	if !ip.Is4() || !ip.IsPrivate() || len(packet) > len(beaconPrefix)+63 || !utf8.Valid(packet) {
+		return peer{}, false
+	}
+	name, ok := strings.CutPrefix(string(packet), beaconPrefix)
+	if !ok || name == "" {
+		return peer{}, false
+	}
+	for _, r := range name {
+		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' {
+			return peer{}, false
+		}
+	}
+	return peer{ip, name}, true
+}
+
+// 仅在空闲窗口可见时监听。限制列表长度，只在设备增减或更名时刷新控件。
+func discover(socket *net.UDPConn, notify func([]peer)) error {
+	lastSeen := make(map[netip.Addr]time.Time)
+	var peers []peer
+	var buf [128]byte
+	nextSweep := time.Now().Add(beaconInterval)
+	for {
+		socket.SetReadDeadline(nextSweep)
+		n, from, err := socket.ReadFromUDPAddrPort(buf[:])
+		// Windows 对超长报文返回 WSAEMSGSIZE，忽略单个无效报文即可。
+		if err != nil && !os.IsTimeout(err) && !errors.Is(err, syscall.Errno(10040)) {
+			return err
+		}
+		if err != nil {
+			n = 0
+		}
+		now := time.Now()
+		changed := false
+		if !now.Before(nextSweep) {
+			peers = slices.DeleteFunc(peers, func(p peer) bool {
+				if now.Sub(lastSeen[p.ip]) < peerTTL {
+					return false
+				}
+				delete(lastSeen, p.ip)
+				changed = true
+				return true
+			})
+			nextSweep = now.Add(beaconInterval)
+		}
+		if p, ok := parsePeer(buf[:n], from.Addr()); ok {
+			i := slices.IndexFunc(peers, func(other peer) bool { return other.ip == p.ip })
+			if i >= 0 {
+				lastSeen[p.ip] = now
+				if peers[i] != p {
+					peers[i] = p
+					changed = true
+				}
+			} else if len(peers) < maxPeers {
+				lastSeen[p.ip] = now
+				peers = append(peers, p)
+				changed = true
+			}
+		}
+		if changed {
+			notify(slices.Clone(peers))
+		}
+	}
+}

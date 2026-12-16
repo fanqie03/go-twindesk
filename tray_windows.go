@@ -1,0 +1,97 @@
+package main
+
+import (
+	"bytes"
+	"image"
+	"image/color"
+	"image/draw"
+	"image/png"
+	"log"
+	"runtime/debug"
+	"syscall"
+
+	"github.com/egoist/mygo"
+)
+
+var (
+	tray            *mygo.Tray
+	disconnectItem  *mygo.MenuItem
+	hidden          bool
+	emptyWorkingSet = syscall.NewLazyDLL("kernel32.dll").NewProc("K32EmptyWorkingSet")
+)
+
+// 直接绘制两块屏幕，图标随单文件程序发布。
+func trayIcon() []byte {
+	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
+	fill := func(rect image.Rectangle, c color.RGBA) {
+		draw.Draw(img, rect, image.NewUniform(c), image.Point{}, draw.Src)
+	}
+	blue := color.RGBA{28, 99, 220, 255}
+	white := color.RGBA{244, 249, 255, 255}
+	fill(image.Rect(0, 2, 32, 30), blue)
+	for _, x := range []int{2, 18} {
+		fill(image.Rect(x, 8, x+12, 20), white)
+		fill(image.Rect(x+2, 10, x+10, 18), blue)
+		fill(image.Rect(x+4, 20, x+8, 24), white)
+	}
+	var buf bytes.Buffer
+	png.Encode(&buf, img)
+	return buf.Bytes()
+}
+
+// 所有窗口与托盘状态都在 MyGo 主线程更新。托盘创建失败时保留正常关闭路径。
+func initTray() {
+	var err error
+	tray, err = mygo.NewTray(mygo.TrayOptions{Icon: trayIcon(), ToolTip: "TwinDesk"})
+	if err != nil {
+		log.Print(err)
+		return
+	}
+	disconnectItem = &mygo.MenuItem{Label: "断开连接", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) { disconnect() }}
+	menu := mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "打开 TwinDesk", Click: func(*mygo.MenuItem, *mygo.Window) { showPanel() }},
+		disconnectItem, mygo.Separator(),
+		{Label: "退出", Click: func(*mygo.MenuItem, *mygo.Window) { quit() }},
+	})
+	tray.OnClick(showPanel)
+	tray.OnRightClick(func() { tray.SetMenu(menu); defer tray.SetMenu(nil); tray.PopUpMenu() })
+	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { tray.Destroy() })
+}
+
+func showPanel() {
+	hidden = false
+	user.NewProc("ShowWindow").Call(window, 9) // SW_RESTORE
+	user.NewProc("SetForegroundWindow").Call(window)
+	syncDiscovery()
+}
+
+func hidePanel() {
+	if hidden {
+		return
+	}
+	hidden = true
+	user.NewProc("ShowWindow").Call(window, 0)
+	syncDiscovery()
+	// 只在进入后台时主动归还空闲堆页，不在输入热路径定时触发 GC。
+	debug.FreeOSMemory()
+	// 只在收起窗口时提示 Windows 移出可回收的驻留页。仍在使用的页会按需调回，
+	// 该操作不减少进程的私有提交量，也不在常驻期间反复执行。
+	emptyWorkingSet.Call(^uintptr(0)) // GetCurrentProcess 伪句柄
+}
+
+func disconnect() {
+	if current != nil {
+		current.cancel()
+	}
+}
+
+// 等待会话回收钩子、释放按键后，再由主线程结束消息循环。
+func quit() {
+	closing = true
+	syncDiscovery()
+	if current != nil {
+		disconnect()
+		return
+	}
+	mygo.App.Quit()
+}

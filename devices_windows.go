@@ -1,0 +1,109 @@
+package main
+
+import (
+	"net"
+	"unsafe"
+
+	"github.com/egoist/mygo"
+)
+
+const (
+	cbAddString        = 0x143
+	cbGetCurSel        = 0x147
+	cbResetContent     = 0x14b
+	cbSetCurSel        = 0x14e
+	cbSelectionChanged = 1
+)
+
+var (
+	sendMessage = user.NewProc("SendMessageW")
+	scanner     *net.UDPConn
+	devices     []peer
+	direction   edge
+)
+
+func addChoice(combo uintptr, label string) {
+	sendMessage.Call(combo, cbAddString, 0, uintptr(unsafe.Pointer(wide(label))))
+}
+
+// 刷新时保留手动填写的地址。下拉列表第一项始终是提示文本。
+func showDevices(list []peer, hint string) {
+	devices = list
+	sendMessage.Call(deviceList, cbResetContent, 0, 0)
+	addChoice(deviceList, hint)
+	selected := 0
+	addr := hostText()
+	for i, p := range list {
+		addChoice(deviceList, p.name+"   ·   "+p.ip.String())
+		if p.ip.String() == addr {
+			selected = i + 1
+		}
+	}
+	sendMessage.Call(deviceList, cbSetCurSel, uintptr(selected), 0)
+}
+
+// 先同步关闭旧套接字，再允许新一轮发现。旧回调通过套接字身份检查丢弃。
+func syncDiscovery() {
+	if current != nil || hidden || closing {
+		if scanner != nil {
+			scanner.Close()
+			scanner = nil
+			showDevices(nil, "发现已暂停")
+		}
+		return
+	}
+	if scanner != nil {
+		return
+	}
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+	if err != nil {
+		showDevices(nil, "发现不可用，请手动输入 IPv4")
+		return
+	}
+	scanner = socket
+	showDevices(nil, "正在查找等待连接的电脑…")
+	go func() {
+		err := discover(socket, func(list []peer) {
+			mygo.RunOnMain(func() {
+				if scanner != socket {
+					return
+				}
+				hint := "选择电脑以填入地址"
+				if len(list) == 0 {
+					hint = "正在查找等待连接的电脑…"
+				}
+				showDevices(list, hint)
+			})
+		})
+		if err != nil {
+			mygo.RunOnMain(func() {
+				if scanner != socket {
+					return
+				}
+				socket.Close()
+				scanner = nil
+				showDevices(nil, "发现已停止，请手动输入 IPv4")
+			})
+		}
+	}()
+}
+
+func selectDevice() {
+	idx, _, _ := sendMessage.Call(deviceList, cbGetCurSel, 0, 0)
+	if idx > 0 && idx <= uintptr(len(devices)) {
+		setText.Call(edit, uintptr(unsafe.Pointer(wide(devices[idx-1].ip.String()))))
+	}
+}
+
+func selectDirection() {
+	idx, _, _ := sendMessage.Call(layoutList, cbGetCurSel, 0, 0)
+	if !edge(idx).valid() || current != nil {
+		return
+	}
+	direction = edge(idx)
+	if err := saveLayout(direction); err != nil {
+		update("方向已生效，保存设置失败", false)
+		return
+	}
+	update("对端位于主控机"+edgeNames[direction], false)
+}

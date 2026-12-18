@@ -4,7 +4,7 @@
 
 Go TwinDesk 是一款轻量的局域网跨设备键鼠共享工具，使用 Go 与 MyGo 构建。优先控制常驻内存、安装包体积和后台资源使用。桌面端支持托盘常驻、设备自动发现、多设备屏幕排列、可信配对、自动重连、剪贴板与文件传输。通信使用 TLS 1.3。参考 Deskflow 的跨屏交互、inukaasith/twindesk 的产品方向和 egoist/mygo-music 的 MyGo 桌面技术，本项目维护自己的通信协议。
 
-仓库为 GitHub 私有仓库 `fanqie03/go-twindesk`。当前代码版本由 `mygo.json` 标记为 0.4.0。
+仓库为 GitHub 私有仓库 `fanqie03/go-twindesk`。当前代码版本由 mygo.json 标记为 0.5.0。
 
 ## 平台与角色
 
@@ -54,7 +54,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - `updates_desktop.go`：桌面端 GitHub Release 检查和更新。
 - `mygo.json`：应用版本、标识符和移动平台配置。
 - `.github/workflows/mobile.yml`：移动平台构建流程。
-- `scripts/build_all.py`：一键多平台构建、移动端工作流调度和产物汇总脚本。
+- `scripts/build_all.py`：一键多平台构建、移动端工作流调度和产物汇总脚本。`docs/`：用户指南、架构、安全与构建文档以及 GitHub Pages 项目站点。`assets/`：项目品牌图形。
 
 ## 协议和资源约束
 

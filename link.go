@@ -52,6 +52,7 @@ type session struct {
 	cancel    context.CancelFunc
 	confirm   chan struct{}
 	report    func(string, bool)
+	latency   func(time.Duration)
 }
 
 func certificate() (tls.Certificate, error) {
@@ -195,6 +196,9 @@ func (s *session) transfer(c net.Conn) error {
 	}
 	out := make(chan event, 512)
 	in := make(chan event, 512)
+	var pingSequence atomic.Int32
+	var pendingPing atomic.Int32
+	var pingSent atomic.Int64
 	go func() {
 		defer cancel()
 		var buf [12]byte
@@ -206,6 +210,22 @@ func (s *session) transfer(c net.Conn) error {
 				return
 			}
 			e := decodeFrame(&buf)
+			if e.Kind == heartbeat {
+				// 心跳的 B=0 为探测，B=1 为回显。旧版本仍会忽略载荷，保持帧格式兼容。
+				if e.B == 0 {
+					e.B = 1
+					e.encode(&buf)
+					c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+					if _, err := c.Write(buf[:]); err != nil {
+						return
+					}
+				} else if e.B == 1 && e.A == pendingPing.Load() {
+					if sent := pingSent.Load(); sent != 0 && s.latency != nil {
+						s.latency(time.Since(time.Unix(0, sent)))
+					}
+				}
+				continue
+			}
 			if extended && e.Kind >= clipText {
 				if err := rx.read(e, c); err != nil {
 					return
@@ -233,6 +253,7 @@ func (s *session) transfer(c net.Conn) error {
 		for {
 			var e event
 			var data []byte
+			ping := false
 			select {
 			case <-ctx.Done():
 				return
@@ -241,6 +262,13 @@ func (s *session) transfer(c net.Conn) error {
 				e = event{Kind: part.kind, A: int32(len(data))}
 			case e = <-out:
 			case <-tick.C:
+				ping = true
+			}
+			if ping {
+				seq := pingSequence.Add(1)
+				pendingPing.Store(seq)
+				pingSent.Store(time.Now().UnixNano())
+				e = event{Kind: heartbeat, A: seq}
 			}
 			e.encode(&buf)
 			c.SetWriteDeadline(time.Now().Add(2 * time.Second))

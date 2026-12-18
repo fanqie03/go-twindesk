@@ -46,6 +46,9 @@ func announce(ctx context.Context) {
 	if name == "" {
 		name = "TwinDesk"
 	}
+	// 设备名仅用于显示。统一过滤控制字符并按协议字节上限截断，避免手机自定义名称
+	// 含空格、中文或 emoji 时被接收端误判为无效公告。
+	name = printablePeerName(name)
 	packet := []byte(beaconPrefix + name)
 	socket, err := net.ListenUDP("udp4", nil)
 	if err != nil {
@@ -81,15 +84,37 @@ func parsePeer(packet []byte, ip netip.Addr) (peer, bool) {
 		return peer{}, false
 	}
 	name, ok := strings.CutPrefix(string(packet), beaconPrefix)
-	if !ok || name == "" {
+	if !ok || name == "" || strings.TrimSpace(name) != name {
 		return peer{}, false
 	}
 	for _, r := range name {
-		if !unicode.IsLetter(r) && !unicode.IsDigit(r) && r != '-' && r != '_' && r != '.' {
+		if !unicode.IsPrint(r) {
 			return peer{}, false
 		}
 	}
 	return peer{ip, name}, true
+}
+
+// 名称在公告中只是展示数据，保留所有可打印 Unicode 字符；逐 rune 截断可避免
+// 切开 UTF-8 多字节字符，控制字符则过滤掉以保持列表显示安全。
+func printablePeerName(name string) string {
+	name = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsPrint(r) {
+			return r
+		}
+		return -1
+	}, name))
+	var b strings.Builder
+	for _, r := range name {
+		if b.Len()+utf8.RuneLen(r) > 63 {
+			break
+		}
+		b.WriteRune(r)
+	}
+	if b.Len() == 0 {
+		return "TwinDesk"
+	}
+	return b.String()
 }
 
 // 仅在空闲窗口可见时监听。限制列表长度，只在设备增减或更名时刷新控件。

@@ -2,36 +2,41 @@ package dev.mygo
 
 import android.accessibilityservice.AccessibilityService
 import android.accessibilityservice.GestureDescription
+import android.content.Context
 import android.content.Intent
 import android.content.res.Configuration
+import android.graphics.Canvas
+import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.util.DisplayMetrics
 import android.os.Bundle
 import android.provider.Settings
 import android.view.Gravity
+import android.view.View
 import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
-import android.widget.TextView
 import org.json.JSONObject
 
 // 仅在本机开启接收并完成配对后显示光标。无障碍事件本身不被采集。
 class TwinDeskService : AccessibilityService() {
     companion object { var current: TwinDeskService? = null }
     private val wm by lazy { getSystemService(WINDOW_SERVICE) as WindowManager }
-    private val params = WindowManager.LayoutParams(48, 48,
+    // 整屏只创建一个不可触摸的透明覆盖层；移动时仅重绘圆点，避免每帧重新布局窗口。
+    private val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
         PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT }
-    private var dot: TextView? = null
+    private var cursor: CursorOverlay? = null
     private var drag: Pair<Float,Float>? = null
     override fun onServiceConnected() { current = this }
     override fun onAccessibilityEvent(event: AccessibilityEvent?) {}
     override fun onInterrupt() { hide() }
     override fun onDestroy() { hide(); current = null; super.onDestroy() }
     fun hide() {
-        dot?.let { wm.removeView(it) }
-        dot = null
+        cursor?.let { wm.removeView(it) }
+        cursor = null
         drag = null
     }
     private fun gesture(x: Float, y: Float, endX: Float, endY: Float) {
@@ -62,21 +67,20 @@ class TwinDeskService : AccessibilityService() {
         val y = a.getInt("y").toFloat()
         when (a.getString("op")) {
             "move" -> {
-                params.x = x.toInt() - 24
-                params.y = y.toInt() - 24
-                val view = dot
+                var view = cursor
                 if (view == null) {
-                    dot = TextView(this).apply {
-                        text = "●"; textSize = 15f; gravity = Gravity.CENTER
-                        setTextColor(0xff17ddbd.toInt()); setShadowLayer(4f,0f,0f,0xff001122.toInt())
-                        wm.addView(this,params)
-                    }
-                } else wm.updateViewLayout(view,params)
+                    view = CursorOverlay(this)
+                    cursor = view
+                    wm.addView(view, params)
+                }
+                view.moveTo(x, y)
             }
             "down" -> drag = x to y
             "up" -> { drag?.let { gesture(it.first,it.second,x,y) }; drag = null }
             "scroll" -> {
-                val h = resources.displayMetrics.heightPixels.toFloat()
+                val metrics = DisplayMetrics()
+                wm.defaultDisplay.getRealMetrics(metrics)
+                val h = metrics.heightPixels.toFloat()
                 gesture(x,y,x,(y+a.getInt("delta")).coerceIn(1f,h-1))
             }
             "back" -> performGlobalAction(GLOBAL_ACTION_BACK)
@@ -87,11 +91,41 @@ class TwinDeskService : AccessibilityService() {
     }
 }
 
+// 圆点在整屏覆盖层的 Canvas 上重绘，不触发 WindowManager 的逐帧窗口重新布局。
+private class CursorOverlay(context: Context) : View(context) {
+    private val paint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        color = 0xff17ddbd.toInt()
+    }
+    private val outline = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = 0xff001122.toInt() }
+    private val radius = 8f * resources.displayMetrics.density
+    private var cursorX = 0f
+    private var cursorY = 0f
+    private var hasPosition = false
+
+    fun moveTo(x: Float, y: Float) {
+        val pad = (radius + 2f).toInt() + 1
+        val left = kotlin.math.floor((if (hasPosition) minOf(cursorX, x) else x) - pad).toInt()
+        val top = kotlin.math.floor((if (hasPosition) minOf(cursorY, y) else y) - pad).toInt()
+        val right = kotlin.math.ceil((if (hasPosition) maxOf(cursorX, x) else x) + pad).toInt()
+        val bottom = kotlin.math.ceil((if (hasPosition) maxOf(cursorY, y) else y) + pad).toInt()
+        cursorX = x
+        cursorY = y
+        hasPosition = true
+        invalidate(left, top, right, bottom)
+    }
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        canvas.drawCircle(cursorX, cursorY, radius + 2f, outline)
+        canvas.drawCircle(cursorX, cursorY, radius, paint)
+    }
+}
+
 class TwinDeskPlugin : MyGoPlugin {
     override fun call(method: String, args: JSONObject, reply: PluginReply) {
         val context = PluginHost.context
         val service = TwinDeskService.current
-        val metrics = context.resources.displayMetrics
+        val wm = context.getSystemService(Context.WINDOW_SERVICE) as WindowManager
+        val metrics = DisplayMetrics().also { wm.defaultDisplay.getRealMetrics(it) }
         when (method) {
             "info" -> {
                 val tv = (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION

@@ -4,12 +4,14 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"github.com/egoist/mygo"
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	"log"
 	"net"
 	"strings"
+	"time"
 )
 
 // 手机与 Mac 共用前台触控板。只在双方核对校验码以后才创建输入队列。
@@ -34,6 +36,13 @@ func (p *panel) start(addr string, handler func(context.Context, <-chan event, c
 			if p.link == link && ctx.Err() == nil {
 				p.status.Set(msg)
 				p.verify.Set(ask)
+			}
+		})
+	}
+	link.latency = func(rtt time.Duration) {
+		mygo.RunOnMain(func() {
+			if p.link == link && ctx.Err() == nil && p.busy.Get() {
+				p.status.Set(fmt.Sprintf("已连接 · 网络延迟 %d ms", max(int64(1), rtt.Milliseconds())))
 			}
 		})
 	}

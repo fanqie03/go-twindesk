@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"fmt"
 	"log"
 	"net"
 	"runtime/debug"
 	"strings"
 	"syscall"
+	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -121,6 +123,13 @@ func start(addr string) {
 		mygo.RunOnMain(func() {
 			if ctx.Err() == nil && (current == link || (current == nil && peersByEdge[link.direction] == link)) {
 				update(msg, ask)
+			}
+		})
+	}
+	link.latency = func(rtt time.Duration) {
+		mygo.RunOnMain(func() {
+			if ctx.Err() == nil && (current == link || peersByEdge[link.direction] == link) {
+				update(fmt.Sprintf("网络延迟 %d ms", max(int64(1), rtt.Milliseconds())), false)
 			}
 		})
 	}

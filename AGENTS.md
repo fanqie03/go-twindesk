@@ -42,12 +42,12 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 
 ## 架构和关键文件
 
-- `main_windows.go`、`tray_windows.go`、`paint_windows.go`：Windows 入口、托盘和界面。
+- `main_windows.go`、`window_proc_windows.go`、`window_view_windows.go`、`tray_windows.go`、`paint_windows.go`：Windows 入口、消息分发、窗口搭建和托盘界面。
 - `board_windows.go`、`layout.go`：多设备屏幕排列、方向与坐标映射。
 - `control_darwin.go`、`input_darwin.go`：macOS 实体输入捕获与注入。
 - `companion.go`、`mobile.go`：移动端和 macOS 触控板界面。
 - `input_android.go`、`androidinput/`：Android 无障碍接收支持及其平台资源。
-- `link.go`、`receiver.go`：TLS 连接、配对、心跳和键鼠事件传输。
+- `link.go`、`protocol.go`、`transfer.go`、`receiver.go`：TLS 会话、帧协议、心跳与事件传输。
 - `discovery.go`：局域网 UDP 设备发现。
 - `trust.go`：可信设备和身份材料持久化。
 - `sharing.go`、`sharing_desktop.go`：剪贴板同步和文件传输。

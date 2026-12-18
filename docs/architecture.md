@@ -6,10 +6,10 @@
 
 | 区域 | 关键文件 | 职责 |
 | --- | --- | --- |
-| 界面 | main_windows.go、tray_windows.go、paint_windows.go、companion.go、mobile.go | Windows 窗口与托盘、触控板和移动 UI |
+| 界面 | main_windows.go、window_proc_windows.go、window_view_windows.go、tray_windows.go、paint_windows.go、companion.go、mobile.go | Windows 窗口与托盘、触控板和移动 UI |
 | 输入 | control_darwin.go、input_darwin.go、input_windows_amd64.go、input_android.go | 捕获、注入输入和 Android 服务桥接 |
 | 屏幕 | screens.go、arrangement.go、crossing.go、display_link.go、board_windows.go、board_darwin.go | 显示器发现、排列、边界通道和坐标映射 |
-| 会话 | link.go、receiver.go、discovery.go、trust.go | TLS、配对、发现、信任和重连 |
+| 会话 | link.go、protocol.go、transfer.go、receiver.go、discovery.go、trust.go | TLS、配对、发现、信任和重连 |
 | 共享 | sharing.go、sharing_desktop.go、updates_desktop.go | 剪贴板、文件传输和桌面更新 |
 | Android | androidinput/ | 无障碍服务、TV 横幅和 Gradle 资源注入 |
 

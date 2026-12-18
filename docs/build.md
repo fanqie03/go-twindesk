@@ -43,4 +43,4 @@ scripts/build_all.py 需要 Python 3.10、Go、Git 和已登录的 GitHub CLI，
 python scripts/build_all.py
 ~~~
 
-Mobile builds 工作流可手动触发，生成 Android ARM64、ARMv7 和 iOS unsigned 产物。docs/ 中的站点由 GitHub Pages 工作流从 main 发布。首次启用时将 Pages Source 设为 GitHub Actions。网址为 https://fanqie03.github.io/go-twindesk/。
+Mobile builds 工作流可手动触发，生成 Android ARM64、ARMv7 和 iOS unsigned 产物。站点工作流会构建 docs/ 并保留 30 天的 twindesk-project-site 下载产物。当前仓库为私有库，GitHub 返回此套餐不支持 Pages；启用公开站点需要支持私有仓库 Pages 的计划。若仓库调整为公开，可将工作流改为 GitHub Pages 部署。

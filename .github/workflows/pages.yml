@@ -1,4 +1,4 @@
-name: Publish project site
+name: Build project site
 on:
   push:
     branches: [main]
@@ -10,16 +10,8 @@ on:
   workflow_dispatch:
 permissions:
   contents: read
-  pages: write
-  id-token: write
-concurrency:
-  group: github-pages
-  cancel-in-progress: true
 jobs:
-  deploy:
-    environment:
-      name: github-pages
-      url: ${{ steps.deployment.outputs.page_url }}
+  build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -29,10 +21,10 @@ jobs:
         with:
           source: ./docs
           destination: ./_site
-      - name: Upload site
-        uses: actions/upload-pages-artifact@v3
+      - name: Save site artifact
+        uses: actions/upload-artifact@v4
         with:
+          name: twindesk-project-site
           path: ./_site
-      - name: Deploy site
-        id: deployment
-        uses: actions/deploy-pages@v4
+          if-no-files-found: error
+          retention-days: 30

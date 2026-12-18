@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/twindesk-mark.svg" alt="Go TwinDesk 标志" width="112"></p>
 <p align="center"><strong>一套键鼠，跨过屏幕边缘。</strong><br>在局域网设备之间共享键盘、鼠标和剪贴板。</p>
-<p align="center"><a href="https://fanqie03.github.io/go-twindesk/">项目网站</a> · <a href="docs/quick-start.md">快速开始</a> · <a href="docs/architecture.md">架构说明</a> · <a href="docs/security.md">安全与隐私</a></p>
+<p align="center"><a href="https://github.com/fanqie03/go-twindesk/actions/workflows/pages.yml">项目站点构建</a> · <a href="docs/quick-start.md">快速开始</a> · <a href="docs/architecture.md">架构说明</a> · <a href="docs/security.md">安全与隐私</a></p>
 
 TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的局域网跨设备键鼠共享工具。设备直接连接，配对后记住彼此身份；桌面端可将多台电脑排列在画布上，指针移过相接的屏幕边缘即可切换。
 

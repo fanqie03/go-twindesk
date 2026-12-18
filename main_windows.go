@@ -89,7 +89,7 @@ func update(message string, verify bool) {
 			rows = append(rows, label+"  "+peer.host)
 		}
 	}
-	setText.Call(connectedList, uintptr(unsafe.Pointer(wide(strings.Join(rows, "    ")))))
+	setText.Call(connectedList, uintptr(unsafe.Pointer(wide(strings.Join(rows, "\r\n")))))
 	if current != nil {
 		busy = 1
 	}
@@ -233,11 +233,14 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		showPanel()
 		return 0
 	case 0x2b: // WM_DRAWITEM
-		if w == boardID && l != 0 {
+		if l != 0 {
 			var item drawItem
 			copyDrawItem.Call(uintptr(unsafe.Pointer(&item)), l, unsafe.Sizeof(item))
-			if uintptr(item.id) == w {
+			switch item.id {
+			case boardID:
 				paintBoard(&item)
+			case connectID, listenID, confirmID, stopID:
+				paintActionButton(&item)
 			}
 			return 1
 		}
@@ -349,7 +352,7 @@ func view() {
 	windowDPI = dpi
 	scale := func(v uintptr) uintptr { return v * dpi / 96 }
 	const style = 0xca0000 // caption, system menu, minimize
-	rect := [4]int32{0, 0, int32(scale(894)), int32(scale(476))}
+	rect := [4]int32{0, 0, int32(scale(1110)), int32(scale(690))}
 	user.NewProc("AdjustWindowRectExForDpi").Call(uintptr(unsafe.Pointer(&rect)), style, 0, 0, dpi)
 	window, _, err = create.Call(0, atom, uintptr(unsafe.Pointer(wide("TwinDesk   ·   跨机键鼠"))), style, 0x80000000, 0x80000000, uintptr(rect[2]-rect[0]), uintptr(rect[3]-rect[1]), 0, 0, instance, 0)
 	if window == 0 {
@@ -358,6 +361,7 @@ func view() {
 	font, _, _ := syscall.NewLazyDLL("gdi32.dll").NewProc("CreateFontW").Call(0-scale(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 	regularFont = font
 	titleFont, _, _ = gdi.NewProc("CreateFontW").Call(0-scale(18), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
+	brandFont, _, _ = gdi.NewProc("CreateFontW").Call(0-scale(27), 0, 0, 0, 700, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 	add := func(kind, label string, id, flags, x, y, width, height uintptr) uintptr {
 		h, _, err := create.Call(0, uintptr(unsafe.Pointer(wide(kind))), uintptr(unsafe.Pointer(wide(label))), 0x50000000|flags, scale(x), scale(y), scale(width), scale(height), window, id, instance, 0)
 		if h == 0 {
@@ -366,44 +370,51 @@ func view() {
 		user.NewProc("SendMessageW").Call(h, 0x30, font, 1)
 		return h
 	}
-	add("STATIC", "本机 IPv4    "+addresses(), 0, 0, 20, 16, 402, 42)
+	brand := add("STATIC", "TwinDesk", 0, 0, 24, 18, 250, 40)
+	sendMessage.Call(brand, 0x30, brandFont, 1)
+	add("STATIC", "局域网键鼠共享 · 设备连接与屏幕排列", 0, 0, 24, 60, 430, 24)
+	add("STATIC", "本机 IPv4    "+addresses(), 0, 0, 24, 88, 430, 24)
 	// CBS_DROPDOWNLIST 仅允许选项选择，IPv4 编辑框独立保留手动输入能力。
 	const comboStyle = 0x210003
-	add("STATIC", "局域网设备", 0, 0, 20, 64, 106, 24)
-	deviceList = add("COMBOBOX", "", deviceID, comboStyle, 134, 60, 288, 190)
-	add("STATIC", "对端 IPv4", 0, 0, 20, 107, 106, 24)
-	edit = add("EDIT", "", 0, 0x810080, 134, 103, 164, 28)
-	connect = add("BUTTON", "主控连接", connectID, 1, 308, 101, 114, 32)
-	add("STATIC", "设备 / 位置", 0, 0, 20, 151, 106, 24)
-	layoutList = add("COMBOBOX", "", layoutID, comboStyle, 134, 147, 288, 160)
+	section := add("STATIC", "连接设备", 0, 0, 24, 126, 420, 30)
+	sendMessage.Call(section, 0x30, titleFont, 1)
+	add("STATIC", "局域网设备", 0, 0, 24, 166, 100, 26)
+	deviceList = add("COMBOBOX", "", deviceID, comboStyle, 132, 162, 318, 190)
+	add("STATIC", "对端 IPv4", 0, 0, 24, 210, 100, 26)
+	edit = add("EDIT", "", 0, 0x810080, 132, 206, 176, 32)
+	connect = add("BUTTON", "连接电脑", connectID, 0xB, 318, 204, 132, 36)
+	add("STATIC", "设备位置", 0, 0, 24, 252, 100, 26)
+	layoutList = add("COMBOBOX", "", layoutID, comboStyle, 132, 248, 318, 170)
 	direction = loadLayout()
 	syncSlots()
-	listen = add("BUTTON", "作为被控机等待连接", listenID, 0, 20, 190, 402, 35)
-	status = add("STATIC", "", 0, 0, 20, 242, 402, 26)
-	confirm = add("BUTTON", "校验码一致，连接并记住设备", confirmID, 0, 20, 275, 278, 35)
-	stop = add("BUTTON", "断开所选", stopID, 0, 308, 275, 114, 35)
-	add("STATIC", "移向对端所在的屏幕边缘切换，按 F12 返回。", 0, 0, 20, 334, 402, 24)
-	connectedList = add("STATIC", "", 0, 0, 20, 402, 402, 65)
-	header := add("STATIC", "屏幕排列", 0, 0, 452, 18, 110, 30)
+	listen = add("BUTTON", "作为被控设备等待连接", listenID, 0xB, 24, 294, 426, 44)
+	status = add("STATIC", "准备就绪 · 选择电脑后连接", 0, 0, 24, 350, 426, 42)
+	confirm = add("BUTTON", "校验码一致，连接并记住设备", confirmID, 0xB, 24, 402, 280, 40)
+	stop = add("BUTTON", "断开所选", stopID, 0, 318, 402, 132, 40)
+	add("STATIC", "跨屏：移向目标屏幕边缘  ·  F12 返回本机", 0, 0, 24, 452, 426, 26)
+	peersHeader := add("STATIC", "已连接设备", 0, 0, 24, 506, 426, 26)
+	sendMessage.Call(peersHeader, 0x30, titleFont, 1)
+	connectedList = add("STATIC", "", 0, 0, 24, 538, 426, 74)
+	add("STATIC", "拖入文件发送 · 托盘菜单可管理剪贴板同步", 0, 0, 24, 630, 426, 30)
+	header := add("STATIC", "屏幕排列", 0, 0, 482, 24, 200, 30)
 	sendMessage.Call(header, 0x30, titleFont, 1)
-	add("BUTTON", "−", smallerID, 0, 588, 15, 36, 30)
-	add("BUTTON", "适应", fitID, 0, 628, 15, 76, 30)
-	add("BUTTON", "＋", largerID, 0, 708, 15, 36, 30)
-	add("BUTTON", "识别本机", identifyID, 0, 764, 15, 110, 30)
-	add("STATIC", "拖动对端自动吸附，亮线表示可跨屏的区段。", 0, 0, 452, 55, 426, 26)
+	add("BUTTON", "−", smallerID, 0, 722, 20, 38, 32)
+	add("BUTTON", "适应", fitID, 0, 766, 20, 74, 32)
+	add("BUTTON", "＋", largerID, 0, 846, 20, 38, 32)
+	add("BUTTON", "识别本机", identifyID, 0, 892, 20, 118, 32)
+	add("STATIC", "拖动设备卡片调整相邻关系；亮线表示可跨屏区段。", 0, 0, 482, 62, 530, 26)
 	boardLocal = windowsScreens()
-	boardWindow = add("BUTTON", "屏幕排列", boardID, 0x1000b, 452, 86, 422, 246)
+	boardWindow = add("BUTTON", "屏幕排列", boardID, 0x1000b, 482, 102, 528, 420)
 	subclassDLL.NewProc("SetWindowSubclass").Call(boardWindow, boardCallback, 1, 0)
-	wholeButton = add("BUTTON", "整边缩放（单台对端）", wholeID, 2, 452, 341, 244, 30)
-	resetButton = add("BUTTON", "重置所选位置", resetID, 0, 740, 341, 134, 30)
-	add("STATIC", "方向键微调  ·  Ctrl + 方向键换边  ·  Esc 取消拖动", 0, 0, 452, 380, 426, 26)
+	wholeButton = add("BUTTON", "整边缩放（单台对端）", wholeID, 2, 482, 536, 250, 36)
+	resetButton = add("BUTTON", "重置所选位置", resetID, 0, 746, 536, 142, 36)
+	add("STATIC", "方向键微调  ·  Ctrl + 方向键换边  ·  Esc 取消拖动", 0, 0, 482, 584, 528, 28)
 	rebuildBoard()
 	initTray()
 	go checkRelease(false)
 	shell.NewProc("DragAcceptFiles").Call(window, 1)
-	add("STATIC", "拖入文件发送至所选设备 · 右键托盘开启剪贴板同步", 0, 0, 452, 416, 430, 45)
 	if tray != nil {
-		add("STATIC", "关闭窗口收至托盘，右键托盘图标可退出。", 0, 0, 20, 368, 402, 24)
+		add("STATIC", "关闭窗口收至托盘；从托盘菜单退出。", 0, 0, 24, 662, 426, 24)
 	}
 	update("准备连接", false)
 	syncDiscovery()

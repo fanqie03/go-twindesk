@@ -9,6 +9,9 @@ import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
+import android.net.ConnectivityManager
+import android.net.NetworkCapabilities
+import android.os.Build
 import android.util.DisplayMetrics
 import android.os.Bundle
 import android.provider.Settings
@@ -18,6 +21,7 @@ import android.view.WindowManager
 import android.view.accessibility.AccessibilityEvent
 import android.view.accessibility.AccessibilityNodeInfo
 import org.json.JSONObject
+import org.json.JSONArray
 
 // 仅在本机开启接收并完成配对后显示光标。无障碍事件本身不被采集。
 class TwinDeskService : AccessibilityService() {
@@ -27,7 +31,16 @@ class TwinDeskService : AccessibilityService() {
     private val params = WindowManager.LayoutParams(WindowManager.LayoutParams.MATCH_PARENT, WindowManager.LayoutParams.MATCH_PARENT,
         WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
         WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE or WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE or WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,
-        PixelFormat.TRANSLUCENT).apply { gravity = Gravity.TOP or Gravity.LEFT }
+        PixelFormat.TRANSLUCENT).apply {
+        gravity = Gravity.TOP or Gravity.LEFT
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            // Android 15+ 默认让应用窗口避开系统栏；注入坐标却是整块显示屏的绝对像素。
+            // 覆盖层必须与手势坐标共用屏幕原点，否则光标和点击会整体产生状态栏高度偏移。
+            setFitInsetsTypes(0)
+            setFitInsetsSides(0)
+            layoutInDisplayCutoutMode = WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_ALWAYS
+        }
+    }
     private var cursor: CursorOverlay? = null
     private var drag: Pair<Float,Float>? = null
     override fun onServiceConnected() { current = this }
@@ -129,8 +142,23 @@ class TwinDeskPlugin : MyGoPlugin {
         when (method) {
             "info" -> {
                 val tv = (context.resources.configuration.uiMode and Configuration.UI_MODE_TYPE_MASK) == Configuration.UI_MODE_TYPE_TELEVISION
+                val connectivity = context.getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+                // 手机可能同时连着 Wi-Fi 和移动网络；优先返回 Wi-Fi 地址，避免把运营商内网 IP
+                // 展示成局域网连接地址。读取 LinkProperties 不需要位置权限或扫描 Wi-Fi。
+                val addressCandidates = connectivity.allNetworks.flatMap { network ->
+                    val isWifi = connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true
+                    connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().mapNotNull { link ->
+                        val address = link.address
+                        if (address is java.net.Inet4Address && address.isSiteLocalAddress) isWifi to address.hostAddress else null
+                    }
+                }
+                val wifiAddresses = addressCandidates.filter { it.first }.map { it.second }.distinct()
+                val addresses = wifiAddresses.ifEmpty { addressCandidates.map { it.second }.distinct() }
+                val ipArray = JSONArray()
+                addresses.forEach { ipArray.put(it) }
                 reply.success(JSONObject().put("enabled", service != null).put("tv", tv)
-                    .put("width",metrics.widthPixels).put("height",metrics.heightPixels).put("dir",context.filesDir.absolutePath))
+                    .put("width",metrics.widthPixels).put("height",metrics.heightPixels).put("ips", ipArray)
+                    .put("dir",context.filesDir.absolutePath))
             }
             "settings" -> {
                 context.startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))

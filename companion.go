@@ -16,11 +16,13 @@ import (
 
 // 手机与 Mac 共用前台触控板。只在双方核对校验码以后才创建输入队列。
 type panel struct {
-	host, text, status  *ui.Signal[string]
-	busy, verify, ready *ui.Signal[bool]
-	link                *session
-	queue               chan<- event
-	arrangement         func()
+	host, text, status    *ui.Signal[string]
+	localAddress          *ui.Signal[string]
+	localAddressRequested bool
+	busy, verify, ready   *ui.Signal[bool]
+	link                  *session
+	queue                 chan<- event
+	arrangement           func()
 }
 
 func (p *panel) start(addr string, handler func(context.Context, <-chan event, chan<- event) error) {
@@ -183,7 +185,9 @@ var desktopTools func(*panel)
 // 手机纵向堆叠，平板和横屏采用左右布局。遥控器模式可以手动切换，
 // 避免仅按分辨率把大屏平板识别成电视。
 func (p *panel) view() {
-	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(28, 16, 18, 16), s.Gap(10))
+	ground := s.LightDark(s.Hex("#EAF0F4"), s.Hex("#111820"))
+	cardSurface := s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1C2731"))
+	root := ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Padding(16, 16, 18, 16), s.Gap(14), s.Background(ground))
 	size := root.Size()
 	remote := ui.NewSignal(false)
 	if detectTV != nil {
@@ -194,68 +198,97 @@ func (p *panel) view() {
 	}
 	wide := func() bool { return size.Get().Width >= 660 }
 	root.Children(func() {
-		ui.Row().Style(s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(7), s.Height(26), s.Radius(4), s.Background(s.Hex("#19B59D")))
-			ui.Text("TwinDesk").Style(s.FontSize(26), s.FontWeight(s.Bold))
-		})
-		ui.Text(p.status.Get).Style(s.FontSize(16))
-		ui.Show(p.busy.Get, func() {
-			ui.Show(p.verify.Get, func() {
-				ui.PrimaryButton("校验码一致，连接并记住设备").OnClick(func() {
-					if p.link != nil && p.verify.Get() {
-						p.verify.Set(false)
-						p.link.confirm <- struct{}{}
-					}
-				})
+		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(6), s.Height(28), s.Radius(3), s.Background(s.Palette.Accent))
+			ui.Column().Style(s.Gap(2)).Children(func() {
+				ui.Text("TwinDesk").Style(s.FontSize(21), s.FontWeight(s.Bold))
+				ui.Text(p.status.Get).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))
 			})
-			ui.Button("断开连接").OnClick(p.disconnect)
-			if desktopTools != nil {
-				desktopTools(p)
-				if p.arrangement != nil {
-					p.arrangement()
-				}
-			}
-			ui.Show(p.ready.Get, func() {
-				ui.Button(func() string {
-					if remote.Get() {
-						return "切换到触控板"
-					}
-					return "使用电视遥控器"
-				}).OnClick(func() { remote.Set(!remote.Get()) })
-				ui.Show(remote.Get, p.remotePad, func() {
-					ui.Show(wide, func() {
-						ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(16)).Children(func() {
-							ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(p.touchSurface)
-							ui.Column().Style(s.Width(312), s.Gap(14)).Children(p.padButtons)
+		})
+		ui.Show(p.busy.Get, func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+					card := s.Of(s.Width(s.Fill), s.Padding(18), s.Gap(12), s.Radius(20), s.Background(cardSurface))
+					ui.Column().Style(card).Children(func() {
+						ui.Text("连接状态").Style(s.FontSize(18), s.FontWeight(s.Bold))
+						ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
+							ui.Text("本机").Style(s.FontSize(16), s.FontWeight(s.Bold))
+							ui.Text("────────→").Style(s.TextColor(s.Palette.TextMuted))
+							ui.Text("主控机").Style(s.FontSize(16), s.FontWeight(s.Bold), s.TextColor(s.Palette.Accent))
 						})
-					}, func() { p.touchSurface(); p.padButtons() })
+						ui.Text(p.status.Get).Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
+						ui.Show(p.verify.Get, func() {
+							ui.PrimaryButton("校验码一致，连接并记住设备").Style(s.Height(50), s.Width(s.Fill)).OnClick(func() {
+								if p.link != nil && p.verify.Get() {
+									p.verify.Set(false)
+									p.link.confirm <- struct{}{}
+								}
+							})
+						})
+						ui.Button("断开连接").Style(s.Height(48), s.Width(s.Fill)).OnClick(p.disconnect)
+					})
+					if desktopTools != nil {
+						desktopTools(p)
+						if p.arrangement != nil {
+							p.arrangement()
+						}
+					}
+					ui.Show(p.ready.Get, func() {
+						ui.Column().Style(card).Children(func() {
+							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {
+								ui.Text("触控操作").Style(s.FontSize(18), s.FontWeight(s.Bold))
+								ui.Box().Style(s.Grow(1))
+								ui.Button(func() string {
+									if remote.Get() {
+										return "切换到触控板"
+									}
+									return "电视遥控器"
+								}).OnClick(func() { remote.Set(!remote.Get()) })
+							})
+							ui.Show(remote.Get, p.remotePad, func() {
+								ui.Show(wide, func() {
+									ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(16)).Children(func() {
+										ui.Column().Style(s.Grow(1), s.Height(s.Fill)).Children(p.touchSurface)
+										ui.Column().Style(s.Width(312), s.Gap(14)).Children(p.padButtons)
+									})
+								}, func() { p.touchSurface(); p.padButtons() })
+							})
+						})
+					})
 				})
 			})
 		}, func() {
-			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1), s.Gap(14)).Children(func() {
-				card := s.Of(s.Grow(1), s.Padding(16), s.Gap(12), s.Radius(14), s.Background(s.Palette.Surface), s.BorderWidth(1), s.BorderColor(s.Palette.Border))
-				controls := func() {
+			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+					card := s.Of(s.Width(s.Fill), s.Padding(18), s.Gap(12), s.Radius(20), s.Background(cardSurface))
 					ui.Column().Style(card).Children(func() {
-						ui.Text("控制电脑").Style(s.FontSize(19), s.FontWeight(s.Bold))
-						ui.TextInput(p.host).Placeholder("接收端 IPv4 地址").OnSubmit(p.connect).Style(s.Width(s.Fill), s.Height(46))
+						ui.Text("连接电脑").Style(s.FontSize(20), s.FontWeight(s.Bold))
+						ui.Text("输入电脑的局域网 IPv4 地址").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+						ui.TextInput(p.host).Placeholder("例如 192.168.1.20").OnSubmit(p.connect).Style(s.Width(s.Fill), s.Height(52))
 						ui.PrimaryButton(func() string {
 							if remote.Get() {
 								return "连接并使用遥控器"
 							}
 							return "连接并使用触控板"
-						}).Style(s.Height(48), s.Width(s.Fill)).OnClick(p.connect)
+						}).Style(s.Height(52), s.Width(s.Fill)).OnClick(p.connect)
 					})
 					if hasReceiver {
-						ui.Column().Style(card).Children(func() { ui.Text("本机设置").Style(s.FontSize(19), s.FontWeight(s.Bold)); receiverControls(p) })
+						ui.Column().Style(card).Children(func() {
+							ui.Text("本机作为被控设备").Style(s.FontSize(20), s.FontWeight(s.Bold))
+							receiverControls(p)
+						})
 					}
-				}
-				ui.Show(wide, func() { ui.Row().Style(s.Width(s.Fill), s.Gap(18)).Children(controls) }, func() { ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(controls) })
-				ui.Button("忘记全部可信设备").OnClick(func() {
-					if err := forgetAll(); err != nil {
-						p.status.Set("清除信任失败")
-						return
-					}
-					p.status.Set("已清除信任")
+					ui.Column().Style(card).Children(func() {
+						ui.Text("可信设备").Style(s.FontSize(17), s.FontWeight(s.Bold))
+						ui.Text("清除记录后，之后连接需要重新核对校验码。").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+						ui.Button("清除全部可信设备").Style(s.Height(48), s.Width(s.Fill), s.TextColor(s.Palette.Danger)).OnClick(func() {
+							if err := forgetAll(); err != nil {
+								p.status.Set("清除信任失败")
+								return
+							}
+							p.status.Set("已清除信任")
+						})
+					})
 				})
 			})
 		})
@@ -273,7 +306,7 @@ func (p *panel) remotePad() {
 	ui.PrimaryButton("单击").Style(s.Height(60), s.Width(s.Fill)).OnClick(func() { p.click(2) }).AutoFocus()
 }
 func main() {
-	p := &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false)}
+	p := &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), localAddress: ui.NewSignal(""), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false)}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { p.disconnect() })
 	mygo.App.WhenReady(func() {
 		if checkDesktopRelease != nil {

@@ -7,7 +7,6 @@ import (
 	s "github.com/egoist/mygo/style"
 	"github.com/egoist/mygo/ui"
 	_ "go-twindesk/androidinput"
-	"net"
 	"strings"
 	"time"
 	"unicode/utf8"
@@ -17,6 +16,7 @@ type deviceInfo struct {
 	Enabled, TV   bool
 	Width, Height int32
 	Dir           string
+	IPs           []string
 }
 
 func androidInfo(ctx context.Context) (deviceInfo, error) {
@@ -37,14 +37,27 @@ func init() {
 	}
 }
 func receiverControls(p *panel) {
-	list, _ := net.InterfaceAddrs()
-	var ips []string
-	for _, addr := range list {
-		if n, ok := addr.(*net.IPNet); ok && n.IP.To4() != nil && n.IP.IsPrivate() {
-			ips = append(ips, n.IP.String())
-		}
+	if !p.localAddressRequested {
+		p.localAddressRequested = true
+		go func() {
+			info, err := androidInfo(context.Background())
+			if err != nil {
+				return
+			}
+			mygo.RunOnMain(func() {
+				if p.localAddress != nil {
+					p.localAddress.Set(strings.Join(info.IPs, "   "))
+				}
+			})
+		}()
 	}
-	ui.Text("本机  " + strings.Join(ips, "  "))
+	ui.Text("局域网 IPv4").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+	ui.Text(func() string {
+		if p.localAddress == nil || p.localAddress.Get() == "" {
+			return "正在读取网络地址…"
+		}
+		return p.localAddress.Get()
+	}).Style(s.FontSize(16))
 	ui.Button("作为被控设备等待连接").Style(s.Height(46)).OnClick(func() {
 		go func() {
 			info, err := androidInfo(context.Background())

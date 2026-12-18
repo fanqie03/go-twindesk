@@ -16,6 +16,7 @@ var (
 	selectObject           = gdi.NewProc("SelectObject")
 	setColor               = gdi.NewProc("SetTextColor")
 	regularFont, titleFont uintptr
+	brandFont              uintptr
 	windowDPI              uintptr
 )
 
@@ -155,6 +156,41 @@ func paintBoard(item *drawItem) {
 	}
 	if item.state&16 != 0 {
 		user.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&box)))
+	}
+}
+
+// 主操作采用 owner-draw 是为了与托盘版的青绿色品牌色一致，同时保留原生按钮的
+// Tab 焦点、空格触发和禁用状态；按钮仍由标准 WM_COMMAND 处理业务逻辑。
+func paintActionButton(item *drawItem) {
+	dc := item.dc
+	saved, _, _ := gdi.NewProc("SaveDC").Call(dc)
+	defer gdi.NewProc("RestoreDC").Call(dc, saved)
+	gdi.NewProc("SetBkMode").Call(dc, 1)
+	bg, fg := uintptr(accentColor), uintptr(0xffffff)
+	if item.id == stopID {
+		bg, fg = 0xe4edf1, uintptr(inkColor)
+	}
+	if item.state&4 != 0 { // ODS_DISABLED
+		bg, fg = 0xd5dee2, uintptr(mutedColor)
+	} else if item.state&1 != 0 { // ODS_SELECTED
+		bg = 0x523f05
+	}
+	nullPen, _, _ := gdi.NewProc("GetStockObject").Call(8)
+	dcBrush, _, _ := gdi.NewProc("GetStockObject").Call(18)
+	selectObject.Call(dc, nullPen) // NULL_PEN，圆角矩形只填充不描边
+	selectObject.Call(dc, dcBrush)
+	gdi.NewProc("SetDCBrushColor").Call(dc, bg)
+	r := item.rect
+	gdi.NewProc("RoundRect").Call(dc, uintptr(r.left), uintptr(r.top), uintptr(r.right), uintptr(r.bottom), uintptr(pixels(12)), uintptr(pixels(12)))
+	var label [128]uint16
+	user.NewProc("GetWindowTextW").Call(item.hwnd, uintptr(unsafe.Pointer(&label[0])), uintptr(len(label)))
+	selectObject.Call(dc, regularFont)
+	setColor.Call(dc, fg)
+	textRect := rect32{r.left + pixels(8), r.top, r.right - pixels(8), r.bottom}
+	drawText.Call(dc, uintptr(unsafe.Pointer(&label[0])), 0xffffffff, uintptr(unsafe.Pointer(&textRect)), 0x25)
+	if item.state&16 != 0 { // ODS_FOCUS
+		focus := rect32{r.left + pixels(5), r.top + pixels(4), r.right - pixels(5), r.bottom - pixels(4)}
+		user.NewProc("DrawFocusRect").Call(dc, uintptr(unsafe.Pointer(&focus)))
 	}
 }
 

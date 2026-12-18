@@ -221,7 +221,8 @@ func (s *session) transfer(c net.Conn) error {
 		defer s.sharing.Store(nil)
 	}
 	out := make(chan event, 512)
-	in := make(chan event, 512)
+	// 较小的接收队列限制输入积压；鼠标位移可合并，按键事件仍按序保留。
+	in := make(chan event, 64)
 	echo := make(chan event, 4)
 	var pingSequence atomic.Int32
 	var pendingPing atomic.Int32
@@ -230,9 +231,13 @@ func (s *session) transfer(c net.Conn) error {
 		defer cancel()
 		var buf [12]byte
 		rx := incoming{peer: s}
+		var pending event
+		var pendingMotion bool
 		defer rx.clear()
 		for {
-			c.SetReadDeadline(time.Now().Add(4 * time.Second))
+			// 手机 Wi-Fi 在省电切换或信号重传时可能短暂静默；容忍瞬时抖动，
+			// 连续 12 秒收不到任何完整帧仍视为断线并交给可信身份重连逻辑。
+			c.SetReadDeadline(time.Now().Add(12 * time.Second))
 			if _, err := io.ReadFull(c, buf[:]); err != nil {
 				return
 			}
@@ -250,6 +255,13 @@ func (s *session) transfer(c net.Conn) error {
 				} else if e.B == 1 && e.A == pendingPing.Load() {
 					if sent := pingSent.Load(); sent != 0 && s.latency != nil {
 						s.latency(time.Since(time.Unix(0, sent)))
+					}
+				}
+				if pendingMotion {
+					select {
+					case in <- pending:
+						pendingMotion = false
+					default:
 					}
 				}
 				continue
@@ -275,6 +287,32 @@ func (s *session) transfer(c net.Conn) error {
 				s.stopped.Store(true)
 				return
 			}
+			// 原生桥接处理速度可能低于鼠标采样速度。队列满时把连续位移累加，
+			// 避免旧坐标排队造成越来越高的操作延迟；按钮和按键前必须先送出位移，
+			// 因而点击顺序与拖动语义仍保持不变。
+			if e.Kind == motion {
+				if pendingMotion {
+					pending.A += e.A
+					pending.B += e.B
+				} else {
+					pending = e
+					pendingMotion = true
+				}
+				select {
+				case in <- pending:
+					pendingMotion = false
+				default:
+				}
+				continue
+			}
+			if pendingMotion {
+				select {
+				case in <- pending:
+					pendingMotion = false
+				case <-ctx.Done():
+					return
+				}
+			}
 			if e.Kind != heartbeat {
 				select {
 				case in <- e:
@@ -299,7 +337,7 @@ func (s *session) transfer(c net.Conn) error {
 				return false
 			}
 			if displays.publish(&displays.local, list) {
-				c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				c.SetWriteDeadline(time.Now().Add(8 * time.Second))
 				return writeScreens(c, list) == nil
 			}
 			return true
@@ -335,7 +373,7 @@ func (s *session) transfer(c net.Conn) error {
 				e = event{Kind: heartbeat, A: seq}
 			}
 			e.encode(&buf)
-			c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+			c.SetWriteDeadline(time.Now().Add(8 * time.Second))
 			if _, err := c.Write(buf[:]); err != nil {
 				return
 			}

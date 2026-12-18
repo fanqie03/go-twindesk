@@ -29,6 +29,11 @@ const (
 	leave
 	character
 	goodbye
+	displayLayout
+	placeScreens
+	placeWhole
+	enterScreen
+	leaveScreen
 )
 
 const padMode int32 = -1
@@ -40,7 +45,9 @@ type event struct{ Kind, A, B int32 }
 
 type session struct {
 	sharing           atomic.Pointer[exchange]
-	extended          bool
+	extended, multi   bool
+	displays          atomic.Pointer[displayLink]
+	onScreens         func()
 	position          atomic.Int32
 	stopped           atomic.Bool
 	pinned, candidate string
@@ -98,6 +105,9 @@ func (s *session) runOnce(host string) error {
 		cfg.NextProtos = []string{"twindesk/2", "twindesk/1"}
 		if desktopSharing {
 			cfg.NextProtos = append([]string{"twindesk/3"}, cfg.NextProtos...)
+			if enumerateScreens != nil {
+				cfg.NextProtos = append([]string{"twindesk/4"}, cfg.NextProtos...)
+			}
 		}
 		cfg.Certificates = []tls.Certificate{cert}
 	} else if s.pinned != "" {
@@ -140,7 +150,8 @@ func (s *session) pair(c *tls.Conn) error {
 		return err
 	}
 	state := c.ConnectionState()
-	s.extended = state.NegotiatedProtocol == "twindesk/3"
+	s.multi = state.NegotiatedProtocol == "twindesk/4"
+	s.extended = s.multi || state.NegotiatedProtocol == "twindesk/3"
 	if s.extended || state.NegotiatedProtocol == "twindesk/2" {
 		ok, err := s.verifyPeer(c, state)
 		if err != nil {
@@ -186,6 +197,21 @@ func (s *session) pair(c *tls.Conn) error {
 func (s *session) transfer(c net.Conn) error {
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
+	var displays *displayLink
+	if s.multi {
+		displays = &displayLink{identity: s.pinned, changed: s.onScreens, reconfigured: make(chan struct{}, 1)}
+		s.displays.Store(displays)
+		defer func() {
+			// 退避重连期间保留最后一份几何快照，画布可显示离线位置。
+			displays.offline.Store(true)
+			if s.onScreens != nil {
+				s.onScreens()
+			}
+		}()
+		ctx = context.WithValue(ctx, displayKey{}, displays)
+	} else if s.displays.Swap(nil) != nil && s.onScreens != nil {
+		s.onScreens()
+	}
 	var parts chan payload
 	extended := s.extended
 	if extended {
@@ -196,6 +222,7 @@ func (s *session) transfer(c net.Conn) error {
 	}
 	out := make(chan event, 512)
 	in := make(chan event, 512)
+	echo := make(chan event, 4)
 	var pingSequence atomic.Int32
 	var pendingPing atomic.Int32
 	var pingSent atomic.Int64
@@ -214,9 +241,10 @@ func (s *session) transfer(c net.Conn) error {
 				// 心跳的 B=0 为探测，B=1 为回显。旧版本仍会忽略载荷，保持帧格式兼容。
 				if e.B == 0 {
 					e.B = 1
-					e.encode(&buf)
-					c.SetWriteDeadline(time.Now().Add(2 * time.Second))
-					if _, err := c.Write(buf[:]); err != nil {
+					// 回显也交给唯一写协程，不能插入布局或文件的帧头和载荷之间。
+					select {
+					case echo <- e:
+					case <-ctx.Done():
 						return
 					}
 				} else if e.B == 1 && e.A == pendingPing.Load() {
@@ -224,6 +252,17 @@ func (s *session) transfer(c net.Conn) error {
 						s.latency(time.Since(time.Unix(0, sent)))
 					}
 				}
+				continue
+			}
+			if e.Kind == displayLayout {
+				if displays == nil {
+					return
+				}
+				list, err := readScreens(c, e.A)
+				if err != nil {
+					return
+				}
+				displays.publish(&displays.remote, list)
 				continue
 			}
 			if extended && e.Kind >= clipText {
@@ -245,8 +284,29 @@ func (s *session) transfer(c net.Conn) error {
 			}
 		}
 	}()
+	writerDone := make(chan struct{})
+	// 等待最后一帧写完再发 goodbye，避免在布局或文件载荷中间断开。
+	defer func() { cancel(); <-writerDone }()
 	go func() {
+		defer close(writerDone)
 		defer cancel()
+		refresh := func() bool {
+			if displays == nil {
+				return true
+			}
+			list := enumerateScreens()
+			if len(list) == 0 {
+				return false
+			}
+			if displays.publish(&displays.local, list) {
+				c.SetWriteDeadline(time.Now().Add(2 * time.Second))
+				return writeScreens(c, list) == nil
+			}
+			return true
+		}
+		if !refresh() {
+			return
+		}
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
 		var buf [12]byte
@@ -260,11 +320,15 @@ func (s *session) transfer(c net.Conn) error {
 			case part := <-parts:
 				data = part.data
 				e = event{Kind: part.kind, A: int32(len(data))}
+			case e = <-echo:
 			case e = <-out:
 			case <-tick.C:
 				ping = true
 			}
 			if ping {
+				if !refresh() {
+					return
+				}
 				seq := pingSequence.Add(1)
 				pendingPing.Store(seq)
 				pingSent.Store(time.Now().UnixNano())

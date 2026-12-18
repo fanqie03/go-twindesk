@@ -20,15 +20,23 @@ type panel struct {
 	busy, verify, ready *ui.Signal[bool]
 	link                *session
 	queue               chan<- event
+	arrangement         func()
 }
 
 func (p *panel) start(addr string, handler func(context.Context, <-chan event, chan<- event) error) {
+	p.startConfigured(addr, handler, nil)
+}
+func (p *panel) startConfigured(addr string, handler func(context.Context, <-chan event, chan<- event) error, configure func(*session)) {
 	if p.link != nil {
 		return
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	link := &session{ctx: ctx, cancel: cancel, handle: handler, confirm: make(chan struct{}, 1)}
 	p.link = link
+	p.arrangement = nil
+	if configure != nil {
+		configure(link)
+	}
 	p.busy.Set(true)
 	p.status.Set("正在连接…")
 	link.report = func(msg string, ask bool) {
@@ -57,6 +65,7 @@ func (p *panel) start(addr string, handler func(context.Context, <-chan event, c
 		mygo.RunOnMain(func() {
 			p.queue = nil
 			p.link = nil
+			p.arrangement = nil
 			p.ready.Set(false)
 			p.verify.Set(false)
 			p.busy.Set(false)
@@ -202,6 +211,9 @@ func (p *panel) view() {
 			ui.Button("断开连接").OnClick(p.disconnect)
 			if desktopTools != nil {
 				desktopTools(p)
+				if p.arrangement != nil {
+					p.arrangement()
+				}
 			}
 			ui.Show(p.ready.Get, func() {
 				ui.Button(func() string {

@@ -54,6 +54,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - `updates_desktop.go`：桌面端 GitHub Release 检查和更新。
 - `mygo.json`：应用版本、标识符和移动平台配置。
 - `.github/workflows/mobile.yml`：移动平台构建流程。
+- `scripts/build_all.py`：一键多平台构建、移动端工作流调度和产物汇总脚本。
 
 ## 协议和资源约束
 

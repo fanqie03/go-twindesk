@@ -105,5 +105,23 @@ func selectDirection() {
 		update("方向已生效，保存设置失败", false)
 		return
 	}
-	update("对端位于主控机"+edgeNames[direction], false)
+	if peer := peersByEdge[direction]; peer != nil {
+		update("已选中  ·  "+peer.host, false)
+		user.NewProc("SetFocus").Call(boardWindow)
+	} else {
+		update("初始位置  ·  "+edgeNames[direction], false)
+	}
+}
+
+// 四个旧方向保留为连接槽位，拖动仅改变几何位置，不交换网络队列。
+func syncSlots() {
+	sendMessage.Call(layoutList, cbResetContent, 0, 0)
+	for i, name := range edgeNames {
+		label := "添加到本机" + name
+		if peer := peersByEdge[i]; peer != nil {
+			label = peer.host
+		}
+		addChoice(layoutList, label)
+	}
+	sendMessage.Call(layoutList, cbSetCurSel, uintptr(direction), 0)
 }

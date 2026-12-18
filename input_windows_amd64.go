@@ -3,7 +3,7 @@ package main
 import (
 	"context"
 	"errors"
-	"runtime"
+
 	"sync/atomic"
 	"syscall"
 	"unicode/utf16"
@@ -107,15 +107,15 @@ func idleKeys() bool {
 
 // 切换前检查屏幕边缘，跨屏后才安装键鼠钩子。线程退出时始终恢复光标。
 func control(ctx context.Context, link *session, in <-chan event, out chan<- event, report func(string, bool)) error {
-	runtime.LockOSThread()
-	defer runtime.UnlockOSThread()
+	defer physicalCoordinates()()
+	displays := displayContext(ctx)
 	timer, _, err := user.NewProc("SetTimer").Call(0, 0, 20, 0)
 	if timer == 0 {
 		return err
 	}
 	defer user.NewProc("KillTimer").Call(0, timer)
 	var mouse, keyboard uintptr
-	var home point
+	var trip crossing
 	var local *capture
 	reset := func() {
 		if keyboard != 0 {
@@ -129,7 +129,7 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 		if local != nil {
 			local = nil
 			active = nil
-			move(home)
+			move(trip.safeHome())
 			controlling.Store(false)
 		}
 	}
@@ -150,12 +150,12 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 		}
 		select {
 		case e := <-in:
-			if e.Kind != leave {
+			if e.Kind != leave && e.Kind != leaveScreen {
 				return errors.New("无效返回事件")
 			}
 			if local != nil {
 				local.returning = true
-				home = direction.position(e.A, 24, bounds())
+				trip.home = trip.returned(e)
 			}
 		default:
 		}
@@ -184,21 +184,13 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 		if !valid {
 			continue
 		}
-		size := bounds()
-		if p.x < 0 || p.x > size.x || p.y < 0 || p.y > size.y {
-			continue
-		}
-		// 离开边缘后重新允许切换，防止返回时连续触发。
-		distance := direction.distance(p, size)
-		if distance > 6 {
-			armed = true
-		}
-		if !armed || distance != 0 || !idleKeys() || !controlling.CompareAndSwap(false, true) {
+		candidate, hit := displays.crossingAt(p, direction, &armed)
+		if !hit || !idleKeys() || !controlling.CompareAndSwap(false, true) {
 			continue
 		}
 		armed = false
-		home = direction.position(direction.ratio(p, size), 24, size)
-		local = &capture{out: out, anchor: point{size.x / 2, size.y / 2}}
+		trip = candidate
+		local = &capture{out: out, anchor: trip.anchor}
 		active = local
 		move(local.anchor)
 		mouse, _, err = hook.Call(14, mouseCB, 0, 0)
@@ -209,8 +201,11 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 		if keyboard == 0 {
 			return err
 		}
-		local.push(event{enter, direction.ratio(p, size), int32(direction)})
-		report("正在控制"+edgeNames[direction]+"电脑  ·  F12 返回", false)
+		if trip.entry.Kind == enterScreen {
+			local.push(trip.placement)
+		}
+		local.push(trip.entry)
+		report("正在控制"+edgeNames[trip.side]+"电脑  ·  F12 返回", false)
 	}
 }
 

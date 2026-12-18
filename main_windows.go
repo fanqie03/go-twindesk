@@ -48,6 +48,12 @@ const (
 	stopID
 	deviceID
 	layoutID
+	wholeID
+	resetID
+	identifyID
+	smallerID
+	fitID
+	largerID
 )
 
 func wide(s string) *uint16 {
@@ -59,13 +65,28 @@ func wide(s string) *uint16 {
 }
 
 func update(message string, verify bool) {
-	redrawCards()
+	refreshBoard()
 	setText.Call(status, uintptr(unsafe.Pointer(wide(message))))
 	var busy, ask uintptr
 	var rows []string
 	for d, peer := range peersByEdge {
 		if peer != nil {
-			rows = append(rows, edgeNames[d]+"  "+peer.host)
+			label := edgeNames[d] + "（兼容）"
+			if r := routeFor(edge(d)); r != nil {
+				label = edgeNames[r.paths[0].side]
+				if !singlePeer() {
+					label = fmt.Sprintf("对端 %d · %s", d+1, label)
+				}
+			} else if peer.displays.Load() != nil {
+				label = "等待排列"
+			}
+			if offline(edge(d)) {
+				label = "离线"
+			}
+			if edge(d) == direction {
+				label = "● " + label
+			}
+			rows = append(rows, label+"  "+peer.host)
 		}
 	}
 	setText.Call(connectedList, uintptr(unsafe.Pointer(wide(strings.Join(rows, "    ")))))
@@ -109,7 +130,7 @@ func start(addr string) {
 			}
 		}
 		if peersByEdge[direction] != nil {
-			update("该方向已占用，请选择其他方向", false)
+			update("请选择空闲位置添加设备", false)
 			return
 		}
 	}
@@ -117,6 +138,7 @@ func start(addr string) {
 	link := &session{host: addr, direction: direction, ctx: ctx, cancel: cancel, confirm: make(chan struct{}, 1)}
 	current = link
 	link.position.Store(int32(direction))
+	link.onScreens = screenNotification
 	syncDiscovery()
 	update("正在连接…", false)
 	link.report = func(msg string, ask bool) {
@@ -143,7 +165,13 @@ func start(addr string) {
 				}
 				peersByEdge[link.direction] = link
 				current = nil
-				update("已连接，可选择其他方向继续添加", false)
+				syncSlots()
+				rebuildBoard()
+				if link.displays.Load() == nil {
+					update("兼容模式 · 选中设备后按 Ctrl + 方向键换边", false)
+				} else {
+					update("已连接，可拖动对端调整排列", false)
+				}
 				syncDiscovery()
 			})
 			if ctx.Err() != nil {
@@ -172,7 +200,9 @@ func start(addr string) {
 			}
 			if peersByEdge[link.direction] == link {
 				peersByEdge[link.direction] = nil
-				msg = edgeNames[link.direction] + "已断开"
+				msg = link.host + " 已断开"
+				syncSlots()
+				rebuildBoard()
 			}
 			if current != nil {
 				return
@@ -203,11 +233,11 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 		showPanel()
 		return 0
 	case 0x2b: // WM_DRAWITEM
-		if w >= cardID && w <= centerID && l != 0 {
+		if w == boardID && l != 0 {
 			var item drawItem
 			copyDrawItem.Call(uintptr(unsafe.Pointer(&item)), l, unsafe.Sizeof(item))
 			if uintptr(item.id) == w {
-				paintCard(&item)
+				paintBoard(&item)
 			}
 			return 1
 		}
@@ -218,14 +248,16 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 	case 0x233: // WM_DROPFILES
 		dropFile(w)
 		return 0
-	case 0x201: // WM_LBUTTONDOWN
-		beginDrag()
-	case 0x202: // WM_LBUTTONUP
-		if dragging.valid() {
-			finishDrag()
+	case 0x7e, 0x2e0, 0x1a: // 分辨率、DPI 或系统显示设置变化
+		invalidateScreens()
+		if boardWindow != 0 {
+			rebuildBoard()
 		}
-	case 0x215: // WM_CAPTURECHANGED
-		dragging = -1
+	case 0x113:
+		if w == identifyID {
+			clearMarkers()
+			return 0
+		}
 	case 0x10: // WM_CLOSE
 		if tray == nil {
 			quit()
@@ -244,6 +276,20 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 			selectDevice()
 		case layoutID | cbSelectionChanged<<16:
 			selectDirection()
+		case smallerID:
+			zoomBoard(-25)
+		case fitID:
+			zoomBoard(0)
+		case largerID:
+			zoomBoard(25)
+		case identifyID:
+			identifyLocal()
+		case resetID:
+			placeSelected(direction)
+		case wholeID:
+			if r := routeFor(direction); r != nil && singlePeer() {
+				commitBoard(newRoute(r.local, r.remote, r.offset, !r.whole))
+			}
 		case connectID:
 			addr := hostText()
 			ip := net.ParseIP(addr)
@@ -328,28 +374,30 @@ func view() {
 	add("STATIC", "对端 IPv4", 0, 0, 20, 107, 106, 24)
 	edit = add("EDIT", "", 0, 0x810080, 134, 103, 164, 28)
 	connect = add("BUTTON", "主控连接", connectID, 1, 308, 101, 114, 32)
-	add("STATIC", "对端位置", 0, 0, 20, 151, 106, 24)
+	add("STATIC", "设备 / 位置", 0, 0, 20, 151, 106, 24)
 	layoutList = add("COMBOBOX", "", layoutID, comboStyle, 134, 147, 288, 160)
-	for _, name := range edgeNames {
-		addChoice(layoutList, "主控机的"+name)
-	}
 	direction = loadLayout()
-	sendMessage.Call(layoutList, cbSetCurSel, uintptr(direction), 0)
+	syncSlots()
 	listen = add("BUTTON", "作为被控机等待连接", listenID, 0, 20, 190, 402, 35)
 	status = add("STATIC", "", 0, 0, 20, 242, 402, 26)
 	confirm = add("BUTTON", "校验码一致，连接并记住设备", confirmID, 0, 20, 275, 278, 35)
 	stop = add("BUTTON", "断开所选", stopID, 0, 308, 275, 114, 35)
 	add("STATIC", "移向对端所在的屏幕边缘切换，按 F12 返回。", 0, 0, 20, 334, 402, 24)
 	connectedList = add("STATIC", "", 0, 0, 20, 402, 402, 65)
-	header := add("STATIC", "屏幕排列", 0, 0, 460, 20, 390, 28)
+	header := add("STATIC", "屏幕排列", 0, 0, 452, 18, 110, 30)
 	sendMessage.Call(header, 0x30, titleFont, 1)
-	add("STATIC", "点击选择方向，拖动已连接的电脑可交换位置。", 0, 0, 460, 56, 418, 30)
-	// 禁用子窗口本身的鼠标命中，让父窗口统一处理拖放和捕获丢失。
-	const cardStyle = 0x0800000d
-	for i, pos := range [4][2]uintptr{{746, 218}, {448, 218}, {597, 316}, {597, 120}} {
-		screenCards[i] = add("STATIC", "", cardID+uintptr(i), cardStyle, pos[0], pos[1], 140, 70)
-	}
-	centerCard = add("STATIC", "本机", centerID, cardStyle, 597, 218, 140, 70)
+	add("BUTTON", "−", smallerID, 0, 588, 15, 36, 30)
+	add("BUTTON", "适应", fitID, 0, 628, 15, 76, 30)
+	add("BUTTON", "＋", largerID, 0, 708, 15, 36, 30)
+	add("BUTTON", "识别本机", identifyID, 0, 764, 15, 110, 30)
+	add("STATIC", "拖动对端自动吸附，亮线表示可跨屏的区段。", 0, 0, 452, 55, 426, 26)
+	boardLocal = windowsScreens()
+	boardWindow = add("BUTTON", "屏幕排列", boardID, 0x1000b, 452, 86, 422, 246)
+	subclassDLL.NewProc("SetWindowSubclass").Call(boardWindow, boardCallback, 1, 0)
+	wholeButton = add("BUTTON", "整边缩放（单台对端）", wholeID, 2, 452, 341, 244, 30)
+	resetButton = add("BUTTON", "重置所选位置", resetID, 0, 740, 341, 134, 30)
+	add("STATIC", "方向键微调  ·  Ctrl + 方向键换边  ·  Esc 取消拖动", 0, 0, 452, 380, 426, 26)
+	rebuildBoard()
 	initTray()
 	go checkRelease(false)
 	shell.NewProc("DragAcceptFiles").Call(window, 1)

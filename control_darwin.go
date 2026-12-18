@@ -27,6 +27,8 @@ func githubCommand(ctx context.Context, args ...string) *exec.Cmd {
 
 // 事件源只在跨屏期间启用，所有回调在同一个已锁定的 CFRunLoop 线程运行。
 var quartz struct {
+	buttonDown     func(int32, uint32) bool
+	keyDown        func(int32, uint16) bool
 	createTap      func(uint32, uint32, uint32, uint64, uintptr, uintptr) uintptr
 	enableTap      func(uintptr, bool)
 	source         func(uintptr, uintptr, int64) uintptr
@@ -50,6 +52,7 @@ var captureMac *macCapture
 func loadTap(lib uintptr) {
 	var makeString func(uintptr, string, uint32) uintptr
 	for symbol, fn := range map[string]any{
+		"CGEventSourceButtonState": &quartz.buttonDown, "CGEventSourceKeyState": &quartz.keyDown,
 		"CGEventTapCreate": &quartz.createTap, "CGEventTapEnable": &quartz.enableTap,
 		"CFMachPortCreateRunLoopSource": &quartz.source, "CFRunLoopGetCurrent": &quartz.loop,
 		"CFRunLoopAddSource": &quartz.add, "CFRunLoopRemoveSource": &quartz.remove,
@@ -124,6 +127,21 @@ func macCallback(proxy uintptr, kind uint32, ev, ref uintptr) uintptr {
 	}
 	return 0
 }
+
+// 只在命中出口时查询组合会话状态，避免拖拽和快捷键跨设备拆开。
+func macIdle() bool {
+	for button := uint32(0); button < 5; button++ {
+		if quartz.buttonDown(0, button) {
+			return false
+		}
+	}
+	for _, key := range macKeys {
+		if quartz.keyDown(0, key) {
+			return false
+		}
+	}
+	return true
+}
 func macControl(ctx context.Context, d edge, in <-chan event, out chan<- event) error {
 	runtime.LockOSThread()
 	defer runtime.UnlockOSThread()
@@ -148,6 +166,7 @@ func macControl(ctx context.Context, d edge, in <-chan event, out chan<- event) 
 	ticker := time.NewTicker(20 * time.Millisecond)
 	defer ticker.Stop()
 	armed := false
+	displays := displayContext(ctx)
 	for {
 		select {
 		case <-ctx.Done():
@@ -158,18 +177,20 @@ func macControl(ctx context.Context, d edge, in <-chan event, out chan<- event) 
 		if !ok {
 			continue
 		}
-		size := bounds()
-		dist := d.distance(p, size)
-		if dist > 6 {
-			armed = true
-		}
-		if !armed || dist != 0 {
+		trip, hit := displays.crossingAt(p, d, &armed)
+		if !hit || !macIdle() {
 			continue
 		}
 		armed = false
-		ratio := d.ratio(p, size)
+		if trip.entry.Kind == enterScreen {
+			select {
+			case out <- trip.placement:
+			case <-ctx.Done():
+				return nil
+			}
+		}
 		select {
-		case out <- event{enter, ratio, int32(d)}:
+		case out <- trip.entry:
 		case <-ctx.Done():
 			return nil
 		}
@@ -180,8 +201,8 @@ func macControl(ctx context.Context, d edge, in <-chan event, out chan<- event) 
 			quartz.run(quartz.mode, 0.012, true)
 			select {
 			case e := <-in:
-				if e.Kind == leave {
-					ratio = e.A
+				if e.Kind == leave || e.Kind == leaveScreen {
+					trip.home = trip.returned(e)
 					cap.returning = true
 				}
 			default:
@@ -189,7 +210,7 @@ func macControl(ctx context.Context, d edge, in <-chan event, out chan<- event) 
 		}
 		quartz.enableTap(tap, false)
 		captureMac = nil
-		home := d.position(ratio, 24, size)
+		home := trip.safeHome()
 		quartz.warp(cgPoint{float64(home.x), float64(home.y)})
 		if cap.failed {
 			return errors.New("输入队列已满")
@@ -221,7 +242,7 @@ func physicalControls(p *panel) {
 			return
 		}
 		d := chosen.Get()
-		p.start(addr, func(ctx context.Context, in <-chan event, out chan<- event) error { return macControl(ctx, d, in, out) })
+		p.startConfigured(addr, func(ctx context.Context, in <-chan event, out chan<- event) error { return macControl(ctx, d, in, out) }, func(link *session) { p.setupArrangement(link, d) })
 	})
 	login := ui.NewSignal(mygo.App.OpenAtLogin())
 	ui.Button(func() string {

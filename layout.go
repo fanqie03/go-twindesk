@@ -11,9 +11,13 @@ type edge int32
 
 type point struct{ x, y int32 }
 
-func proportional(y, height int32) int32 { return min(height, max(0, y)) * 65535 / height }
+func proportional(y, height int32) int32 {
+	return int32(int64(min(height, max(0, y))) * 65535 / int64(height))
+}
 
-func fromRatio(r, height int32) int32 { return min(65535, max(0, r)) * height / 65535 }
+func fromRatio(r, height int32) int32 {
+	return int32(int64(min(65535, max(0, r))) * int64(height) / 65535)
+}
 
 const (
 	right edge = iota
@@ -90,8 +94,11 @@ func saveLayout(d edge) error {
 	if err != nil {
 		return err
 	}
+	return writeLayout(path, []byte(edgeNames[d]))
+}
+func writeLayout(path string, data []byte) error {
 	dir := filepath.Dir(path)
-	if err = os.MkdirAll(dir, 0700); err != nil {
+	if err := os.MkdirAll(dir, 0700); err != nil {
 		return err
 	}
 	f, err := os.CreateTemp(dir, "layout-*")
@@ -99,7 +106,7 @@ func saveLayout(d edge) error {
 		return err
 	}
 	defer os.Remove(f.Name())
-	_, err = f.WriteString(edgeNames[d])
+	_, err = f.Write(data)
 	closeErr := f.Close()
 	if err != nil {
 		return err

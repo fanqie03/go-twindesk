@@ -15,18 +15,21 @@ type cgPoint struct{ X, Y float64 }
 type cgRect struct{ Origin, Size cgPoint }
 
 var (
-	mainDisplay   func() uint32
-	displayBounds func(uint32) cgRect
-	createEvent   func(uintptr) uintptr
-	location      func(uintptr) cgPoint
-	mouseEvent    func(uintptr, uint32, cgPoint, uint32) uintptr
-	keyboardEvent func(uintptr, uint16, bool) uintptr
-	unicodeString func(uintptr, uintptr, *uint16)
-	scrollEvent   func(uintptr, uint32, uint32, int32, int32, int32) uintptr
-	postEvent     func(uint32, uintptr)
-	releaseEvent  func(uintptr)
-	trusted       func() bool
-	setFlags      func(uintptr, uint64)
+	activeDisplays func(uint32, *uint32, *uint32) int32
+	displayMode    func(uint32) uintptr
+	modePixels     func(uintptr) uintptr
+	mainDisplay    func() uint32
+	displayBounds  func(uint32) cgRect
+	createEvent    func(uintptr) uintptr
+	location       func(uintptr) cgPoint
+	mouseEvent     func(uintptr, uint32, cgPoint, uint32) uintptr
+	keyboardEvent  func(uintptr, uint16, bool) uintptr
+	unicodeString  func(uintptr, uintptr, *uint16)
+	scrollEvent    func(uintptr, uint32, uint32, int32, int32, int32) uintptr
+	postEvent      func(uint32, uintptr)
+	releaseEvent   func(uintptr)
+	trusted        func() bool
+	setFlags       func(uintptr, uint64)
 )
 
 func initQuartz() error {
@@ -35,6 +38,7 @@ func initQuartz() error {
 		return err
 	}
 	for symbol, fn := range map[string]any{
+		"CGGetActiveDisplayList": &activeDisplays, "CGDisplayCopyDisplayMode": &displayMode, "CGDisplayModeGetPixelWidth": &modePixels,
 		"CGMainDisplayID": &mainDisplay, "CGDisplayBounds": &displayBounds,
 		"CGEventCreate": &createEvent, "CGEventGetLocation": &location,
 		"CGEventCreateMouseEvent": &mouseEvent, "CGEventCreateKeyboardEvent": &keyboardEvent,
@@ -44,6 +48,7 @@ func initQuartz() error {
 		purego.RegisterLibFunc(fn, lib, symbol)
 	}
 	loadTap(lib)
+	enumerateScreens = macScreens
 	return nil
 }
 func bounds() point {
@@ -210,3 +215,32 @@ func receiverControls(p *panel) {
 		p.start("", receive)
 	})
 }
+
+// CGDisplayBounds 与 CGEventGetLocation 使用相同的全局逻辑坐标。
+func macScreens() screens {
+	var ids [maxScreens]uint32
+	var count uint32
+	if activeDisplays(maxScreens, &ids[0], &count) != 0 || count == 0 {
+		ids[0] = mainDisplay()
+		count = 1
+	}
+	list := make(screens, 0, count)
+	primary := mainDisplay()
+	for _, id := range ids[:count] {
+		r := displayBounds(id)
+		scale := int32(100)
+		if mode := displayMode(id); mode != 0 {
+			if r.Size.X > 0 {
+				scale = int32(float64(modePixels(mode))*100/r.Size.X + 0.5)
+			}
+			releaseEvent(mode)
+		}
+		list = append(list, monitor{id, int32(r.Origin.X), int32(r.Origin.Y), int32(r.Size.X), int32(r.Size.Y), scale})
+		if id == primary {
+			i := len(list) - 1
+			list[i], list[0] = list[0], list[i]
+		}
+	}
+	return list.normalized()
+}
+func physicalCoordinates() func() { return func() {} }

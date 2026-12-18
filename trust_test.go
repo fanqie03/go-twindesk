@@ -21,7 +21,7 @@ func TestTrustLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pair := func(wantAsk bool) {
+	pair := func(wantAsk bool, protocol string) {
 		listener, err := net.Listen("tcp4", "127.0.0.1:0")
 		if err != nil {
 			t.Fatal(err)
@@ -37,7 +37,7 @@ func TestTrustLifecycle(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer server.Close()
-		protos := []string{"twindesk/2"}
+		protos := []string{protocol, "twindesk/1"}
 		peers := []*tls.Conn{tls.Client(client, &tls.Config{InsecureSkipVerify: true, NextProtos: protos, Certificates: []tls.Certificate{a}}), tls.Server(server, &tls.Config{NextProtos: protos, Certificates: []tls.Certificate{b}, ClientAuth: tls.RequestClientCert})}
 		ctx, cancel := context.WithTimeout(t.Context(), 3*time.Second)
 		defer cancel()
@@ -56,6 +56,9 @@ func TestTrustLifecycle(t *testing.T) {
 			}
 			go func() {
 				err := s.pair(c)
+				if err == nil && (s.multi != (protocol == "twindesk/4") || s.extended != (protocol == "twindesk/4" || protocol == "twindesk/3")) {
+					t.Error("协商能力与协议版本不一致")
+				}
 				if err == nil && (asked != wantAsk || s.pinned == "" || (s.candidate != "")) {
 					t.Error("信任状态未保存")
 				}
@@ -73,10 +76,11 @@ func TestTrustLifecycle(t *testing.T) {
 			}
 		}
 	}
-	pair(true)
-	pair(false)
+	pair(true, "twindesk/2")
+	pair(false, "twindesk/4")
+	pair(false, "twindesk/3")
 	if err := forgetAll(); err != nil {
 		t.Fatal(err)
 	}
-	pair(true)
+	pair(true, "twindesk/4")
 }

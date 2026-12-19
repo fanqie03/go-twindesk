@@ -60,7 +60,10 @@ func view() {
 	brand := add("STATIC", "TwinDesk", 0, 0, 82, 18, 250, 40)
 	sendMessage.Call(brand, 0x30, brandFont, 1)
 	add("STATIC", "局域网键鼠共享 · 设备连接与屏幕排列", 0, 0, 24, 60, 430, 24)
-	add("STATIC", "本机 IPv4    "+addresses(), 0, 0, 24, 88, 430, 24)
+	// 地址可能有多条（物理网卡 + Hyper-V/WSL/Docker 虚拟网卡），用多行只读编辑框：
+	// 自动换行、超出可滚动，还能选中单个地址直接复制给对端。标签沿用表单的左侧列。
+	add("STATIC", "本机 IPv4", 0, 0, 24, 86, 100, 24)
+	add("EDIT", addresses(), localIPID, 0x800|0x4|0x40, 132, 84, 322, 40)
 	// CBS_DROPDOWNLIST 仅允许选项选择，IPv4 编辑框独立保留手动输入能力。
 	const comboStyle = 0x210003
 	section := add("STATIC", "连接设备", 0, 0, 24, 126, 420, 30)

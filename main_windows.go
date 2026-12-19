@@ -14,6 +14,8 @@ import (
 	"github.com/egoist/mygo"
 )
 
+// 装了 Hyper-V、WSL、Docker 的机器常有三四个私网地址：默认出口地址排在最前，
+// 其余按接口顺序接在后面，由面板的多行只读编辑框自然换行显示。
 func addresses() string {
 	var ips []string
 	list, _ := net.InterfaceAddrs()
@@ -25,7 +27,30 @@ func addresses() string {
 	if len(ips) == 0 {
 		return "未找到局域网 IPv4"
 	}
+	// 对端要输入的是同一网段能到达的那个地址，不能交给接口枚举顺序碰运气。
+	if primary := outbound(); primary != "" {
+		for i, ip := range ips {
+			if ip == primary {
+				copy(ips[1:i+1], ips[0:i])
+				ips[0] = primary
+				break
+			}
+		}
+	}
 	return strings.Join(ips, "   ")
+}
+
+// outbound 取默认路由使用的本机地址。UDP 拨号只查路由表，不会真的发包。
+func outbound() string {
+	conn, err := net.Dial("udp4", "223.5.5.5:53")
+	if err != nil {
+		return ""
+	}
+	defer conn.Close()
+	if addr, ok := conn.LocalAddr().(*net.UDPAddr); ok {
+		return addr.IP.String()
+	}
+	return ""
 }
 
 var (
@@ -58,6 +83,7 @@ const (
 	clipID
 	fileID
 	logoID
+	localIPID
 )
 
 func wide(s string) *uint16 {

@@ -9,14 +9,18 @@ permalink: /build.html
 
 ## Windows
 
-需要 Go 1.27.3 或兼容的更新版本：
+需要 Go 1.27.3 或兼容的更新版本，以及与本仓库依赖版本一致的 MyGo 命令行：
 
 ~~~powershell
+{% raw %}go install github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo){% endraw %}
 go test ./...
 go vet ./...
-go build -trimpath -ldflags '-s -w -H=windowsgui' -o dist/TwinDesk.exe .
+mygo build -platform windows/amd64 --skip-installer -o dist
+Copy-Item dist/windows-amd64/go-twindesk.exe dist/TwinDesk.exe -Force
 Compress-Archive -LiteralPath dist/TwinDesk.exe -DestinationPath dist/TwinDesk-windows-x64.zip -Force
 ~~~
+
+必须用 `mygo build`：图标、DPI/控件清单和版本信息由它生成 `.syso` 再链接进 exe，`mygo.json` 的 `icon` 指向 `assets/icon.png`（同一张图也是 Android 启动图标）。直接用 `go build` 编译出的 exe 能运行，但资源管理器里显示默认图标。
 
 ## Android
 

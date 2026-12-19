@@ -50,7 +50,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - `trust.go`：可信设备和身份材料持久化。
 - `sharing.go`、`sharing_desktop.go`：桌面端剪贴板同步与文件传输，含面板按钮状态同步。
 - `updates_desktop.go`：桌面端 GitHub Release 检查和更新。
-- `mygo.json`：应用版本、标识符和 Android TV 横幅配置。
+- `mygo.json`：应用版本、标识符、打包图标（`assets/icon.png`，同时是 Windows exe 图标与 Android 启动图标）和 Android TV 横幅配置。
 - `.github/workflows/build.yml`：Windows 与 Android 打包流程，推送 `v*` 标签时创建 Release 并附加安装包与 `SHA256SUMS.txt`。
 - `.github/workflows/pages.yml`：用 Jekyll 构建 `docs/`，并校验各页 `.html` 与站内链接。
 - `scripts/build_all.py`：本机 Windows 构建 + GitHub Android 产物汇总。
@@ -73,7 +73,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - UI 改动需保留键盘、触屏和 Android TV 遥控器的可操作性。
 - 改动文档时新增 `docs/*.md` 并带 `title`、`permalink` 前置数据；站点由 Jekyll 在 CI 构建，不要提交生成后的 HTML 页面（`docs/index.html` 是手写的独立页面，例外）。
 - 剪贴板与文件的入口要保持一致：面板按钮、托盘菜单项、拖放都走 `clipEnabled` 与 `selectedPeer`，新增入口必须同步 `syncShareButtons`。剪贴板按钮始终可点（无目标时提示选设备），发送文件按钮仅在选中设备后启用。
-- 品牌图形只在 `brand.go` 维护：它按站点 `docs/assets/twindesk-mark.svg` 的 128 格几何现场光栅化，`paint_windows.go` 的 `paintBrandMark`、`icon_windows.go` 的窗口图标、`trayIcon()` 与 Android 头部都引用它。站点 logo 改动时要同步修改 `brand.go` 的常量与绘制顺序。
+- 品牌图形只在 `brand.go` 维护：它按站点 `docs/assets/twindesk-mark.svg` 的 128 格几何现场光栅化，`paint_windows.go` 的 `paintBrandMark`、`icon_windows.go` 的窗口图标、`trayIcon()` 与 Android 头部都引用它。站点 logo 改动时要同步修改 `brand.go` 的常量与绘制顺序，并用 `BRAND_ASSET=1 go test -run TestBrandAssets` 重新生成 `assets/icon.png`（exe 与 APK 的图标来源）。
 - 变更跨版本协议、存储格式、设备身份或更新流程时，检查旧版本兼容与中断恢复行为。
 
 ## 构建和本地检查
@@ -83,8 +83,11 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 ```powershell
 go test ./...
 go vet ./...
-go build -trimpath -ldflags '-s -w -H=windowsgui' -o dist/TwinDesk.exe .
+mygo build -platform windows/amd64 --skip-installer -o dist
+Copy-Item dist/windows-amd64/go-twindesk.exe dist/TwinDesk.exe -Force
 ```
+
+exe 的图标、清单和版本信息来自 `mygo.json` 的 `icon: assets/icon.png`，只有 `mygo build` 会生成并链接 `.syso`；裸 `go build` 产物能跑但没有图标。改了 `brand.go` 后跑 `BRAND_ASSET=1 go test -run TestBrandAssets` 重新生成 `assets/icon.png`（Windows exe 图标与 Android 启动图标同源）。
 
 Android 需要 JDK 21、Android SDK 和 NDK，并按 `docs/build.md` 设置 `TWINDESK_RES` 与 Gradle 初始化资源。
 

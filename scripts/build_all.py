@@ -68,21 +68,24 @@ def require_clean_worktree() -> str:
 
 
 def build_windows(scratch: Path, output: Path) -> None:
-    executable = scratch / "TwinDesk.exe"
+    """用 mygo build 出带图标、清单和版本信息的 exe；裸 go build 不带 PE 资源。"""
+    stage = scratch / "windows"
     run(
         [
-            "go",
+            "mygo",
             "build",
-            "-trimpath",
-            "-ldflags",
-            "-s -w -H=windowsgui",
+            "-platform",
+            "windows/amd64",
+            "--skip-installer",
             "-o",
-            str(executable),
-            ".",
+            str(stage),
         ]
     )
-    if not executable.is_file():
-        raise RuntimeError(f"找不到 Windows 构建产物：{executable}")
+    built = stage / "windows-amd64" / "go-twindesk.exe"
+    if not built.is_file():
+        raise RuntimeError(f"找不到 Windows 构建产物：{built}")
+    executable = scratch / "TwinDesk.exe"
+    shutil.copy2(built, executable)
     target = output / "TwinDesk-windows-x64.exe"
     shutil.copy2(executable, target)
     with zipfile.ZipFile(output / "TwinDesk-windows-x64.zip", "w", zipfile.ZIP_DEFLATED) as archive:
@@ -190,7 +193,7 @@ def main() -> int:
 
     scratch: Path | None = None
     try:
-        for command in ("go", "git", "gh"):
+        for command in ("go", "mygo", "git", "gh"):
             if shutil.which(command) is None:
                 raise RuntimeError(f"找不到 {command} 命令，请先安装并配置对应工具。")
         if args.build_timeout_minutes <= 0:

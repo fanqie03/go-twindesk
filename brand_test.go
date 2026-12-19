@@ -22,26 +22,19 @@ func TestBrandImage(t *testing.T) {
 	}
 }
 
-// 便于人工核对：go test -run TestBrandPreview 会把几种尺寸写到 TEMP。
-func TestBrandPreview(t *testing.T) {
-	if os.Getenv("BRAND_PREVIEW") == "" {
-		t.Skip("set BRAND_PREVIEW=1 to dump previews")
+// 改过 brand.go 之后跑 BRAND_ASSET=1 go test -run TestBrandAssets，
+// 重新生成 mygo 打包用的 assets/icon.png（Windows exe 图标与 Android 启动图标同源）。
+func TestBrandAssets(t *testing.T) {
+	if os.Getenv("BRAND_ASSET") == "" {
+		t.Skip("set BRAND_ASSET=1 to rewrite assets/icon.png")
 	}
-	for _, size := range []int{128, 48, 32, 16} {
-		f, err := os.Create(os.TempDir() + "/brand-" + itoa(size) + ".png")
-		if err != nil {
-			t.Fatal(err)
-		}
-		if err := png.Encode(f, brandImage(size)); err != nil {
-			t.Fatal(err)
-		}
-		f.Close()
+	img := brandImage(1024)
+	f, err := os.Create("assets/icon.png")
+	if err != nil {
+		t.Fatal(err)
 	}
-}
-
-func itoa(v int) string {
-	if v < 10 {
-		return string(rune('0' + v))
+	defer f.Close()
+	if err := png.Encode(f, img); err != nil {
+		t.Fatal(err)
 	}
-	return itoa(v/10) + string(rune('0'+v%10))
 }

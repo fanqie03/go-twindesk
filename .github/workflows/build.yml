@@ -9,7 +9,6 @@ on:
     paths-ignore:
       - 'docs/**'
       - '**/*.md'
-      - 'assets/**'
 
 permissions:
   contents: write
@@ -36,10 +35,15 @@ jobs:
           go vet ./...
           go test ./...
 
+      # 图标、清单和版本信息来自 mygo.json 引用的 assets/icon.png，
+      # 只有 mygo build 会生成并链接 .syso；裸 go build 出来的 exe 没有图标。
+      - name: Install matching MyGo CLI
+        run: go install github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)
+
       - name: Build TwinDesk.exe
         run: |
-          New-Item -ItemType Directory -Force -Path dist | Out-Null
-          go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/TwinDesk.exe .
+          mygo build -platform windows/amd64 --skip-installer -o dist
+          Copy-Item dist/windows-amd64/go-twindesk.exe dist/TwinDesk.exe -Force
 
       - name: Package and checksum
         run: |

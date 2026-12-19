@@ -38,12 +38,12 @@ TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的
 
 ## 构建
 
-Windows x64 需要 Go 1.27.3 或兼容的更新版本：
+Windows x64 需要 Go 1.27.3 或兼容的更新版本，以及与本仓库依赖一致的 MyGo 命令行：
 
 ~~~powershell
 go test ./...
 go vet ./...
-go build -trimpath -ldflags '-s -w -H=windowsgui' -o dist/TwinDesk.exe .
+mygo build -platform windows/amd64 --skip-installer -o dist
 ~~~
 
 Android 需要 JDK 21、Android SDK 与 NDK。`Build packages` 工作流会自动完成两个平台的打包，产物附有 `SHA256SUMS.txt`。推送 `v*` 标签即生成正式 Release。详见[构建指南](docs/build.md)。

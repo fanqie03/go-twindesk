@@ -1,23 +1,21 @@
 # Go TwinDesk
 
 <p align="center"><img src="assets/twindesk-mark.svg" alt="Go TwinDesk 标志" width="112"></p>
-<p align="center"><strong>一套键鼠，跨过屏幕边缘。</strong><br>在局域网设备之间共享键盘、鼠标和剪贴板。</p>
-<p align="center"><a href="https://github.com/fanqie03/go-twindesk/actions/workflows/pages.yml">项目站点构建</a> · <a href="docs/quick-start.md">快速开始</a> · <a href="docs/architecture.md">架构说明</a> · <a href="docs/security.md">安全与隐私</a></p>
+<p align="center"><strong>一套键鼠，跨过屏幕边缘。</strong><br>在局域网设备之间共享键盘和鼠标。</p>
+<p align="center"><a href="https://github.com/fanqie03/go-twindesk/actions/workflows/build.yml">构建状态</a> · <a href="docs/src/quick-start.md">快速开始</a> · <a href="docs/src/architecture.md">架构说明</a> · <a href="docs/src/security.md">安全与隐私</a></p>
 
 TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的局域网跨设备键鼠共享工具。设备直接连接，配对后记住彼此身份；桌面端可将多台电脑排列在画布上，指针移过相接的屏幕边缘即可切换。
 
-> 当前版本 **0.5.0**。各平台代码均已纳入仓库；不同系统的功能与安装条件见下表。测试构建不代表已完成所有实体设备验收。
+> 当前版本 **0.5.0**。只维护 Windows x64 与 Android 两个构建目标：macOS 与 iOS 缺少实体设备与签名条件，相关代码和打包配置已移除。测试构建不代表已完成全部实体设备验收。
 
 ## 支持的平台
 
 | 平台 | 主控 | 接收 | 说明 |
 | --- | --- | --- | --- |
 | Windows x64 | 实体键鼠，最多同时连接四台对端 | 接收键鼠 | Win32 桌面程序、系统托盘、登录启动 |
-| macOS arm64 / amd64 | 实体键鼠跨屏，或触控板模式 | 辅助功能接收键鼠 | 按用途授予输入监控和辅助功能权限 |
 | Android ARM64 / ARMv7 | 手机、平板触控板和 TV 遥控器 | 无障碍服务接收键鼠 | 手机、宽屏与 TV 使用适配布局 |
-| iOS arm64 | 前台触控板和文字输入 | 不支持系统级接收 | 真机安装需要签名；仓库配置为 unsigned |
 
-建议连接设备使用相近版本。Windows 和 Mac 间实体跨屏、移动端连接等功能要求对端运行支持相应协议的版本。
+建议连接设备使用相近版本。Windows 与 Android 之间的实体跨屏和移动端触控板要求对端运行支持相应协议的版本。
 
 ## 开始使用
 
@@ -26,15 +24,14 @@ TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的
 3. 选择设备位置并发起连接。首次配对时，核对两端显示的完整校验码，再分别确认。
 4. 在屏幕排列画布上拖动对端屏幕，调整与本机的相邻方向。把指针移向相接边缘即可切换；按 **F12** 返回本机。
 
-更详细的安装、配对、平台权限和常见问题说明见[快速开始](docs/quick-start.md)。
+更详细的安装、配对和常见问题说明见[快速开始](docs/src/quick-start.md)。
 
 ## 功能
 
 - 局域网自动发现，也可手动填写 IPv4 地址。
 - TLS 1.3 加密连接；首次核对配对校验码，之后按公钥身份验证。
 - 保存设备信任，支持撤销；会话中断后指数退避重连，并校验原设备身份。
-- 桌面端屏幕排列与跨屏坐标映射，支持多显示器布局。
-- Windows 与 Mac 桌面端同步文字和 PNG 剪贴板、发送文件。
+- 桌面端屏幕排列与跨屏坐标映射，支持多显示器布局与四台对端并发。
 - Android 触控板、TV 遥控器和无障碍接收。
 - 桌面端检查 GitHub Release，校验下载资产大小与 SHA-256 后更新。
 
@@ -48,15 +45,17 @@ go vet ./...
 go build -trimpath -ldflags '-s -w -H=windowsgui' -o dist/TwinDesk.exe .
 ~~~
 
-macOS/iOS 构建需要 macOS 与 Xcode；Android 需要 JDK 21、Android SDK 和 NDK。详见[构建指南](docs/build.md)。
+Android 需要 JDK 21、Android SDK 与 NDK。`Build packages` 工作流会自动完成两个平台的打包，产物附有 `SHA256SUMS.txt`。详见[构建指南](docs/src/build.md)。
 
 ## 项目文档
 
-- [快速开始](docs/quick-start.md)
-- [用户指南](docs/user-guide.md)
-- [架构说明](docs/architecture.md)
-- [安全与隐私](docs/security.md)
-- [构建与发布](docs/build.md)
+文档源文件在 `docs/src`，用 `python scripts/build_docs.py` 渲染成 `docs` 下的静态页面。
+
+- [快速开始](docs/src/quick-start.md)
+- [用户指南](docs/src/user-guide.md)
+- [架构说明](docs/src/architecture.md)
+- [安全与隐私](docs/src/security.md)
+- [构建与发布](docs/src/build.md)
 - [变更记录](CHANGELOG.md)
 
 ## 参考项目

@@ -1,0 +1,21 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#102a35"><title>用户指南 — Go TwinDesk</title><link rel="icon" href="assets/twindesk-mark.svg"><style>
+*{box-sizing:border-box}body{margin:0;background:#102a35;color:#f1f5f0;font:16px/1.8 Inter,"Segoe UI","Noto Sans SC",system-ui,sans-serif}.bar,main,footer{width:min(860px,calc(100% - 40px));margin:auto}.bar{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #33515a}.brand{display:flex;align-items:center;gap:10px;color:#f1f5f0;text-decoration:none;font-weight:700}.brand img{width:34px;height:34px}.back{color:#54dfb8;text-decoration:none;font-size:14px}main{padding:48px 0 70px}h1{font-size:clamp(34px,6vw,52px);line-height:1.2;letter-spacing:-.04em;margin:0 0 34px}h2{font-size:25px;margin:42px 0 12px;padding-top:18px;border-top:1px solid #33515a}h3{font-size:19px;margin:28px 0 8px}p,li{color:#c5d2cf}a{color:#65e0bd}a:focus-visible{outline:3px solid #d3ed83;outline-offset:3px}blockquote{margin:22px 0;padding:2px 18px;border-left:3px solid #54dfb8;background:#183944}table{border-collapse:collapse;display:block;overflow:auto}th,td{text-align:left;padding:10px 13px;border:1px solid #33515a}th{color:#d3ed83}code{color:#d3ed83}pre{overflow:auto;padding:16px;background:#091e26;border:1px solid #33515a;border-radius:5px}pre code{color:#f1f5f0}footer{padding:24px 0 40px;border-top:1px solid #33515a;color:#9db1af;font-size:13px}footer a{color:#f1f5f0}@media(max-width:550px){.bar{height:64px}main{padding-top:34px}h2{font-size:22px}}
+</style></head><body><header class="bar"><a class="brand" href="./"><img src="assets/twindesk-mark.svg" alt=""><span>Go TwinDesk</span></a><a class="back" href="./">返回项目首页</a></header><main>
+<h1>用户指南</h1>
+<h2>Windows 多设备与排列</h2>
+<p>Windows 主控最多同时连接四台设备。连接时选择空闲位置；已信任设备优先恢复保存的位置。可从画布或列表选择设备并断开，托盘菜单可断开全部设备。</p>
+<p>拖动对端屏幕调整相邻关系。同一台设备的屏幕作为一组移动，组内相对位置需在操作系统显示设置中调整。画布支持方向键微调、Ctrl + 方向键换边、Esc 取消拖动、缩放与适应全景。位置按可信设备公钥指纹保存在用户配置目录 GoTwinDesk/screens 下。</p>
+<p>桌面端与 Android 端交换显示器边界、主屏标记和坐标映射信息；旧协议接收端和移动端退回主屏比例映射。</p>
+<h2>Windows 托盘与启动</h2>
+<p>关闭窗口后程序收至托盘，从托盘菜单可重新打开面板或退出。勾选登录启动后，开机自动在托盘后台运行。Windows 与 Android 端配对、接收和重连都在后台完成，无需保持窗口可见。</p>
+<h2>Android 手机、平板与 TV</h2>
+<p>Android 手机采用纵向触控板布局；宽屏平板与横屏使用左右分栏。TV 使用遥控器焦点导航。接收端需启用 TwinDesk 无障碍服务。支持点击、滑动、滚轮、返回和基础文本输入，具体由系统和目标应用决定。仅支持 32 位 ARM 的设备使用 ARMv7 包。</p>
+<p>输入电脑的局域网 IPv4 地址后连接；连接成功后可用触控板移动指针、点按单击、滑动滚动，也可以在输入框输入文字发送到电脑。TV 上按遥控器方向键移动指针，确认键单击，返回键断开。</p>
+<h2>常见问题</h2>
+<p><strong>没有发现设备</strong>：检查双方是否在同一局域网、是否允许本地网络、UDP 24808 是否被防火墙拦截。也可手动输入 IPv4。</p>
+<p><strong>连接断开</strong>：确认 TCP 24808 可达。应用会尝试重连；主动断开会停止重连。更换 IP 或重启应用后重新选择设备。</p>
+<p><strong>校验码不一致</strong>：取消连接后重新发起配对。不要确认未知或未主动发起的请求。</p>
+<p><strong>跨屏位置不正确</strong>：在画布拖动对端设备；组内显示器排列请到系统显示设置中调整。Windows 权限隔离可能阻止控制高权限窗口或安全桌面。</p>
+<p><strong>Android 端连不上</strong>：确认无障碍服务已启用、应用未被系统省电策略冻结，且手机与电脑在同一子网。</p>
+</main><footer>Go TwinDesk · 0.5.0 · <a href="https://github.com/fanqie03/go-twindesk">GitHub 仓库</a></footer></body></html>

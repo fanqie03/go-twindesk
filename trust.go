@@ -25,7 +25,7 @@ var identityMu sync.Mutex
 
 func configDir() (string, error) {
 	root, err := os.UserConfigDir()
-	if runtime.GOOS == "android" || runtime.GOOS == "ios" {
+	if runtime.GOOS == "android" {
 		root, err = mygo.App.Path(mygo.PathUserData)
 	}
 	if err != nil {

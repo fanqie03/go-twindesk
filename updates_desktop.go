@@ -1,4 +1,4 @@
-//go:build windows || (darwin && !ios)
+//go:build windows
 
 package main
 
@@ -17,7 +17,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -30,7 +29,7 @@ const repo = "fanqie03/go-twindesk"
 
 var checking atomic.Bool
 
-// 私有仓库的访问权由已登录的 GitHub CLI 管理。只从正式 Release 选择当前架构。
+// 私有仓库的访问权由已登录的 GitHub CLI 管理。只从正式 Release 取 Windows x64 压缩包。
 func checkRelease(manual bool) {
 	if !checking.CompareAndSwap(false, true) {
 		return
@@ -67,10 +66,8 @@ func checkRelease(manual bool) {
 		}
 		return
 	}
-	name := "TwinDesk-windows-x64.zip"
-	if runtime.GOOS == "darwin" {
-		name = "TwinDesk-macOS-" + runtime.GOARCH + ".zip"
-	}
+	// 只接受 Windows x64 压缩包；不再分发 macOS 产物。
+	const name = "TwinDesk-windows-x64.zip"
 	for _, asset := range release.Assets {
 		if asset.Name != name || asset.Size < 1 || asset.Size > 128<<20 || !strings.HasPrefix(asset.Digest, "sha256:") {
 			continue
@@ -95,12 +92,6 @@ func installRelease(id int64, digest string, size int64) error {
 	target, err := os.Executable()
 	if err != nil {
 		return err
-	}
-	if runtime.GOOS == "darwin" {
-		if !strings.HasSuffix(target, ".app/Contents/MacOS/TwinDesk") {
-			return errors.New("请从 TwinDesk.app 启动")
-		}
-		target = filepath.Dir(filepath.Dir(filepath.Dir(target)))
 	}
 	dir, err := os.MkdirTemp(filepath.Dir(target), ".twindesk-update-*")
 	if err != nil {
@@ -129,16 +120,8 @@ func installRelease(id int64, digest string, size int64) error {
 	if st.Size() != size || digest != "sha256:"+hex.EncodeToString(hash.Sum(nil)) {
 		return errors.New("SHA-256 校验失败")
 	}
-	src := filepath.Join(dir, filepath.Base(target))
-	if runtime.GOOS == "darwin" {
-		if err := exec.CommandContext(ctx, "/usr/bin/ditto", "-x", "-k", path, dir).Run(); err != nil {
-			return err
-		}
-		src = filepath.Join(dir, "TwinDesk.app")
-		if _, err := os.Stat(filepath.Join(src, "Contents/MacOS/TwinDesk")); err != nil {
-			return err
-		}
-	} else if err := unpackWindows(path, src); err != nil {
+	src := filepath.Join(dir, "TwinDesk.exe")
+	if err := unpackWindows(path, src); err != nil {
 		return err
 	}
 	// 两步替换在同一卷完成，安装失败时还原原始程序。保留可恢复的备份路径。

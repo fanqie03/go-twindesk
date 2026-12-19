@@ -1,30 +1,41 @@
 name: Build project site
+
 on:
   push:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'assets/**'
+      - 'scripts/build_docs.py'
+      - 'mygo.json'
       - '.github/workflows/pages.yml'
-      - 'CHANGELOG.md'
   workflow_dispatch:
+
 permissions:
   contents: read
+
 jobs:
   build:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Build site
-        uses: actions/jekyll-build-pages@v1
+
+      - uses: actions/setup-python@v5
         with:
-          source: ./docs
-          destination: ./_site
+          python-version: '3.12'
+
+      - name: Render docs and verify committed pages
+        run: |
+          python scripts/build_docs.py
+          git diff --exit-code -- docs || {
+            echo "::error::docs 下的静态页面与 docs/src 不一致，请在本地运行 python scripts/build_docs.py 后提交。"
+            exit 1
+          }
+
       - name: Save site artifact
         uses: actions/upload-artifact@v4
         with:
           name: twindesk-project-site
-          path: ./_site
+          path: ./docs
           if-no-files-found: error
           retention-days: 30

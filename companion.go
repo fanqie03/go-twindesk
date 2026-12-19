@@ -1,4 +1,4 @@
-//go:build darwin || android
+//go:build android
 
 package main
 
@@ -14,7 +14,7 @@ import (
 	"time"
 )
 
-// 手机与 Mac 共用前台触控板。只在双方核对校验码以后才创建输入队列。
+// Android 手机、平板和 TV 共用前台触控板。只在双方核对校验码以后才创建输入队列。
 type panel struct {
 	host, text, status    *ui.Signal[string]
 	localAddress          *ui.Signal[string]
@@ -22,7 +22,6 @@ type panel struct {
 	busy, verify, ready   *ui.Signal[bool]
 	link                  *session
 	queue                 chan<- event
-	arrangement           func()
 }
 
 func (p *panel) start(addr string, handler func(context.Context, <-chan event, chan<- event) error) {
@@ -35,7 +34,6 @@ func (p *panel) startConfigured(addr string, handler func(context.Context, <-cha
 	ctx, cancel := context.WithCancel(context.Background())
 	link := &session{ctx: ctx, cancel: cancel, handle: handler, confirm: make(chan struct{}, 1)}
 	p.link = link
-	p.arrangement = nil
 	if configure != nil {
 		configure(link)
 	}
@@ -67,7 +65,6 @@ func (p *panel) startConfigured(addr string, handler func(context.Context, <-cha
 		mygo.RunOnMain(func() {
 			p.queue = nil
 			p.link = nil
-			p.arrangement = nil
 			p.ready.Set(false)
 			p.verify.Set(false)
 			p.busy.Set(false)
@@ -180,7 +177,6 @@ func (p *panel) padButtons() {
 
 var hasReceiver bool
 var detectTV func(*ui.Signal[bool])
-var desktopTools func(*panel)
 
 // 手机纵向堆叠，平板和横屏采用左右布局。遥控器模式可以手动切换，
 // 避免仅按分辨率把大屏平板识别成电视。
@@ -227,12 +223,6 @@ func (p *panel) view() {
 						})
 						ui.Button("断开连接").Style(s.Height(48), s.Width(s.Fill)).OnClick(p.disconnect)
 					})
-					if desktopTools != nil {
-						desktopTools(p)
-						if p.arrangement != nil {
-							p.arrangement()
-						}
-					}
 					ui.Show(p.ready.Get, func() {
 						ui.Column().Style(card).Children(func() {
 							ui.Row().Style(s.Width(s.Fill), s.Gap(8), s.Align(s.Center)).Children(func() {

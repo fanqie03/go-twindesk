@@ -1,0 +1,16 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#102a35"><title>安全与隐私 — Go TwinDesk</title><link rel="icon" href="assets/twindesk-mark.svg"><style>
+*{box-sizing:border-box}body{margin:0;background:#102a35;color:#f1f5f0;font:16px/1.8 Inter,"Segoe UI","Noto Sans SC",system-ui,sans-serif}.bar,main,footer{width:min(860px,calc(100% - 40px));margin:auto}.bar{height:76px;display:flex;align-items:center;justify-content:space-between;border-bottom:1px solid #33515a}.brand{display:flex;align-items:center;gap:10px;color:#f1f5f0;text-decoration:none;font-weight:700}.brand img{width:34px;height:34px}.back{color:#54dfb8;text-decoration:none;font-size:14px}main{padding:48px 0 70px}h1{font-size:clamp(34px,6vw,52px);line-height:1.2;letter-spacing:-.04em;margin:0 0 34px}h2{font-size:25px;margin:42px 0 12px;padding-top:18px;border-top:1px solid #33515a}h3{font-size:19px;margin:28px 0 8px}p,li{color:#c5d2cf}a{color:#65e0bd}a:focus-visible{outline:3px solid #d3ed83;outline-offset:3px}blockquote{margin:22px 0;padding:2px 18px;border-left:3px solid #54dfb8;background:#183944}table{border-collapse:collapse;display:block;overflow:auto}th,td{text-align:left;padding:10px 13px;border:1px solid #33515a}th{color:#d3ed83}code{color:#d3ed83}pre{overflow:auto;padding:16px;background:#091e26;border:1px solid #33515a;border-radius:5px}pre code{color:#f1f5f0}footer{padding:24px 0 40px;border-top:1px solid #33515a;color:#9db1af;font-size:13px}footer a{color:#f1f5f0}@media(max-width:550px){.bar{height:64px}main{padding-top:34px}h2{font-size:22px}}
+</style></head><body><header class="bar"><a class="brand" href="./"><img src="assets/twindesk-mark.svg" alt=""><span>Go TwinDesk</span></a><a class="back" href="./">返回项目首页</a></header><main>
+<h1>安全与隐私</h1>
+<h2>网络与身份</h2>
+<p>会话经 TCP 24808 上的 TLS 1.3 建立。设备发现使用 UDP 24808 私有 IPv4 子网广播，不承载键鼠会话内容。请只在可信局域网使用；受限网络可手动输入地址，但仍需 TLS 配对。</p>
+<p>首次连接须在两端核对完整校验码并确认。之后验证已保存的设备公钥与角色。信任记录位于用户配置目录或 Android 应用私有目录；清除后必须重新配对。不要确认意料之外的请求，也不要分享私钥或整个配置目录。</p>
+<h2>断线处理</h2>
+<p>心跳检测链路中断。会话断开时释放远端按键状态；自动重连指数退避，最长间隔 30 秒，仅接受原设备身份。主动断开或退出会停止重连。</p>
+<h2>更新与平台权限</h2>
+<p>Windows 端从 GitHub Release 检查更新，校验资产大小和 SHA-256 后替换可执行文件；升级失败时保留旧版本。私有库检查需要有读取权限的 GitHub CLI。哈希用于验证完整性，不代替可信发布来源验证。</p>
+<p>Android 接收输入使用用户显式启用的无障碍服务，不申请额外权限；不启用该服务时只能作为触控板主控端使用。</p>
+<h2>本地数据</h2>
+<p>可信设备公钥、屏幕排列位置保存在用户配置目录 GoTwinDesk 下。Android 端保存在应用私有目录。应用不上传任何配置或输入内容。</p>
+</main><footer>Go TwinDesk · 0.5.0 · <a href="https://github.com/fanqie03/go-twindesk">GitHub 仓库</a></footer></body></html>

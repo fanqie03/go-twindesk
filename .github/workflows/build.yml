@@ -1,0 +1,148 @@
+name: Build packages
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    tags: ['v*']
+    # 标签推送不参与路径过滤，v* 标签始终打包。
+    paths-ignore:
+      - 'docs/**'
+      - '**/*.md'
+      - 'assets/**'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  windows:
+    name: Windows x64
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Vet and test
+        run: |
+          go vet ./...
+          go test ./...
+
+      - name: Build TwinDesk.exe
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          go build -trimpath -ldflags "-s -w -H=windowsgui" -o dist/TwinDesk.exe .
+
+      - name: Package and checksum
+        run: |
+          Compress-Archive -LiteralPath dist/TwinDesk.exe -DestinationPath dist/TwinDesk-windows-x64.zip -Force
+          $hash = (Get-FileHash -Algorithm SHA256 dist/TwinDesk-windows-x64.zip).Hash.ToLower()
+          "$hash  TwinDesk-windows-x64.zip" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+
+      - name: Verify executable is present
+        run: |
+          if (-not (Test-Path dist/TwinDesk.exe)) { throw 'dist/TwinDesk.exe 未生成' }
+          Get-ChildItem dist | Select-Object Name,Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-x64
+          if-no-files-found: error
+          path: |
+            dist/TwinDesk-windows-x64.zip
+            dist/SHA256SUMS.txt
+
+  android:
+    name: Android ARM64 + ARMv7
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '21'
+
+      - name: Install matching MyGo CLI
+        run: go install github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)
+
+      - name: Inject receiver resources
+        run: |
+          mkdir -p ~/.gradle/init.d
+          cp androidinput/resources.gradle ~/.gradle/init.d/twindesk.gradle
+          echo "TWINDESK_RES=$PWD/androidinput/res" >> "$GITHUB_ENV"
+
+      - name: Build APKs
+        run: |
+          mygo build -platform android/arm64
+          mygo build -platform android/arm
+
+      - name: Collect APKs
+        run: |
+          mkdir -p out
+          cp "$(find dist/android-arm64 -name '*.apk' -print -quit)" out/TwinDesk-android-arm64.apk
+          cp "$(find dist/android-arm -name '*.apk' -print -quit)" out/TwinDesk-android-armv7.apk
+          ls -l out
+
+      - name: Verify TV launch and accessibility metadata
+        run: |
+          aapt=$(find "$ANDROID_HOME/build-tools" -name aapt -type f | sort -V | tail -n 1)
+          for apk in out/*.apk; do
+            "$aapt" dump xmltree "$apk" AndroidManifest.xml > "$RUNNER_TEMP/manifest.xml"
+            grep -q 'LEANBACK_LAUNCHER' "$RUNNER_TEMP/manifest.xml"
+            grep -q 'BIND_ACCESSIBILITY_SERVICE' "$RUNNER_TEMP/manifest.xml"
+            grep -q 'android.accessibilityservice' "$RUNNER_TEMP/manifest.xml"
+          done
+
+      - name: Checksum
+        run: |
+          cd out
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: android
+          if-no-files-found: error
+          path: |
+            out/*.apk
+            out/SHA256SUMS.txt
+
+  release:
+    name: Attach assets to release
+    needs: [windows, android]
+    if: startsWith(github.ref, 'refs/tags/v')
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          path: assets
+
+      - name: Merge checksums
+        run: |
+          mkdir -p release
+          find assets \( -name '*.apk' -o -name '*.zip' \) -exec cp {} release/ \;
+          cat assets/*/SHA256SUMS.txt | sort -k2 > release/SHA256SUMS.txt
+          cat release/SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            release/*.zip
+            release/*.apk
+            release/SHA256SUMS.txt
+          fail_on_unmatched_files: true

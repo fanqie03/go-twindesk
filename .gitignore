@@ -3,3 +3,4 @@ dist/
 .mygo/
 _site/
 
+.jekyll-cache/

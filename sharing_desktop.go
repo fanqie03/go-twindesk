@@ -99,17 +99,20 @@ func syncShareButtons() {
 	if clipButton == 0 {
 		return
 	}
-	label := "剪贴板同步：已关闭"
+	label := "○ 剪贴板同步：已关闭"
 	if clipEnabled.Load() {
-		label = "剪贴板同步：已开启"
+		label = "● 剪贴板同步：已开启"
 	}
 	setText.Call(clipButton, uintptr(unsafe.Pointer(wide(label))))
-	// 没有选中设备时共享无处发送，两个入口都禁用。
+	// owner-draw 按钮的文字变化不会自动重绘，状态切换后要主动失效一次。
+	user.NewProc("InvalidateRect").Call(clipButton, 0, 1)
+	// 剪贴板开关是全局偏好，没有所选设备时也能提前打开：真发送时再看有没有目标，
+	// 这样按钮始终可点，状态一眼可辨；发送文件必须先有目标，无设备时保持禁用。
+	enable.Call(clipButton, 1)
 	var ready uintptr
 	if selectedPeer() != nil {
 		ready = 1
 	}
-	enable.Call(clipButton, ready)
 	enable.Call(fileButton, ready)
 }
 

@@ -159,6 +159,37 @@ func paintBoard(item *drawItem) {
 	}
 }
 
+// 品牌图形与 Android 头部、托盘图标同源：圆角蓝底上并排两块屏幕。
+// 面板里直接用 GDI 画，避免为一个 48 像素的图形引入位图解码。
+const brandBlue = 0xDC631C // #1C63DC 的 COLORREF
+
+func paintBrandMark(item *drawItem) {
+	dc := item.dc
+	box := item.rect
+	w, h := box.right-box.left, box.bottom-box.top
+	if w <= 0 || h <= 0 {
+		return
+	}
+	size := w
+	if h < size {
+		size = h
+	}
+	x, y := box.left+(w-size)/2, box.top+(h-size)/2
+	saved, _, _ := gdi.NewProc("SaveDC").Call(dc)
+	defer gdi.NewProc("RestoreDC").Call(dc, saved)
+	nullPen, _, _ := gdi.NewProc("GetStockObject").Call(8) // NULL_PEN：圆角块只填充
+	selectObject.Call(dc, nullPen)
+	selectObject.Call(dc, solid(dc, brandBlue))
+	gdi.NewProc("RoundRect").Call(dc, uintptr(x), uintptr(y), uintptr(x+size), uintptr(y+size), uintptr(size/5), uintptr(size/5))
+	// 按 32 格网格摆放两块屏幕、内屏与底座，和 brand.go 的位图比例保持一致。
+	at := func(v int32) int32 { return x + v*size/32 }
+	for _, sx := range []int32{2, 18} {
+		fill(dc, rect32{at(sx), at(8), at(sx + 12), at(20)}, 0xffffff)
+		fill(dc, rect32{at(sx + 2), at(10), at(sx + 10), at(18)}, brandBlue)
+		fill(dc, rect32{at(sx + 4), at(20), at(sx + 8), at(24)}, 0xffffff)
+	}
+}
+
 // 主操作采用 owner-draw 是为了与托盘版的青绿色品牌色一致，同时保留原生按钮的
 // Tab 焦点、空格触发和禁用状态；按钮仍由标准 WM_COMMAND 处理业务逻辑。
 func paintActionButton(item *drawItem) {
@@ -167,8 +198,15 @@ func paintActionButton(item *drawItem) {
 	defer gdi.NewProc("RestoreDC").Call(dc, saved)
 	gdi.NewProc("SetBkMode").Call(dc, 1)
 	bg, fg := uintptr(accentColor), uintptr(0xffffff)
-	if item.id == stopID {
+	switch item.id {
+	case stopID:
 		bg, fg = 0xe4edf1, uintptr(inkColor)
+	case clipID:
+		// 剪贴板同步只发往所选设备，开启与否必须一眼可辨：关闭时退回中性色，
+		// 开启时保持品牌色，与"已开启"的文字标记对应。
+		if !clipEnabled.Load() {
+			bg, fg = 0xe4edf1, uintptr(inkColor)
+		}
 	}
 	if item.state&4 != 0 { // ODS_DISABLED
 		bg, fg = 0xd5dee2, uintptr(mutedColor)

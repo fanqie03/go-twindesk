@@ -36,12 +36,13 @@ func view() {
 	windowDPI = dpi
 	scale := func(v uintptr) uintptr { return v * dpi / 96 }
 	const style = 0xca0000 // caption, system menu, minimize
-	rect := [4]int32{0, 0, int32(scale(1110)), int32(scale(690))}
+	rect := [4]int32{0, 0, int32(scale(1110)), int32(scale(752))}
 	user.NewProc("AdjustWindowRectExForDpi").Call(uintptr(unsafe.Pointer(&rect)), style, 0, 0, dpi)
 	window, _, err = create.Call(0, atom, uintptr(unsafe.Pointer(wide("TwinDesk   ·   跨机键鼠"))), style, 0x80000000, 0x80000000, uintptr(rect[2]-rect[0]), uintptr(rect[3]-rect[1]), 0, 0, instance, 0)
 	if window == 0 {
 		log.Fatal(err)
 	}
+	applyWindowIcon(window)
 	font, _, _ := syscall.NewLazyDLL("gdi32.dll").NewProc("CreateFontW").Call(0-scale(15), 0, 0, 0, 400, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
 	regularFont = font
 	titleFont, _, _ = gdi.NewProc("CreateFontW").Call(0-scale(18), 0, 0, 0, 600, 0, 0, 0, 1, 0, 0, 5, 0, uintptr(unsafe.Pointer(wide("Microsoft YaHei UI"))))
@@ -54,7 +55,9 @@ func view() {
 		user.NewProc("SendMessageW").Call(h, 0x30, font, 1)
 		return h
 	}
-	brand := add("STATIC", "TwinDesk", 0, 0, 24, 18, 250, 40)
+	// 品牌图形由 WM_DRAWITEM 自绘（logoID），与 Android 头部和托盘图标共用一套形状。
+	add("STATIC", "", logoID, 0xD, 20, 10, 48, 48)
+	brand := add("STATIC", "TwinDesk", 0, 0, 82, 18, 250, 40)
 	sendMessage.Call(brand, 0x30, brandFont, 1)
 	add("STATIC", "局域网键鼠共享 · 设备连接与屏幕排列", 0, 0, 24, 60, 430, 24)
 	add("STATIC", "本机 IPv4    "+addresses(), 0, 0, 24, 88, 430, 24)
@@ -79,11 +82,15 @@ func view() {
 	peersHeader := add("STATIC", "已连接设备", 0, 0, 24, 506, 426, 26)
 	sendMessage.Call(peersHeader, 0x30, titleFont, 1)
 	connectedList = add("STATIC", "", 0, 0, 24, 538, 426, 74)
-	// 共享入口与托盘菜单共用状态，按钮文字反映剪贴板同步是否开启。
-	clipButton = add("BUTTON", "剪贴板同步：已关闭", clipID, 0xB, 24, 626, 206, 34)
-	fileButton = add("BUTTON", "发送文件…", fileID, 0xB, 238, 626, 212, 34)
+	// 共享入口直接摆在面板上，与托盘菜单共用状态：剪贴板同步的开关状态写在按钮文字里，
+	// 开启时按钮用品牌色高亮，不再需要用户去托盘菜单里找。
+	sharing := add("STATIC", "共享", 0, 0, 24, 622, 426, 26)
+	sendMessage.Call(sharing, 0x30, titleFont, 1)
+	clipButton = add("BUTTON", "○ 剪贴板同步：已关闭", clipID, 0xB, 24, 652, 206, 34)
+	fileButton = add("BUTTON", "发送文件…", fileID, 0xB, 238, 652, 212, 34)
 	enable.Call(clipButton, 0)
 	enable.Call(fileButton, 0)
+	add("STATIC", "只发往所选设备：剪贴板 8 MiB，文件 512 MiB。", 0, 0, 24, 690, 426, 24)
 	header := add("STATIC", "屏幕排列", 0, 0, 482, 24, 200, 30)
 	sendMessage.Call(header, 0x30, titleFont, 1)
 	add("BUTTON", "−", smallerID, 0, 722, 20, 38, 32)
@@ -102,7 +109,7 @@ func view() {
 	go checkRelease(false)
 	shell.NewProc("DragAcceptFiles").Call(window, 1)
 	if tray != nil {
-		add("STATIC", "关闭窗口收至托盘；从托盘菜单退出。", 0, 0, 24, 662, 426, 24)
+		add("STATIC", "关闭窗口收至托盘；从托盘菜单退出。", 0, 0, 24, 714, 426, 24)
 	}
 	update("准备连接", false)
 	syncDiscovery()

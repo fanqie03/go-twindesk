@@ -57,6 +57,7 @@ const (
 	largerID
 	clipID
 	fileID
+	logoID
 )
 
 func wide(s string) *uint16 {

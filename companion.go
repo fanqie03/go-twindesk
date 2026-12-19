@@ -195,7 +195,9 @@ func (p *panel) view() {
 	wide := func() bool { return size.Get().Width >= 660 }
 	root.Children(func() {
 		ui.Row().Style(s.Width(s.Fill), s.Gap(10), s.Align(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(6), s.Height(28), s.Radius(3), s.Background(s.Palette.Accent))
+			// 品牌图形与 Windows 面板、托盘图标同一套形状（brand.go），
+			// 用透明底位图贴到当前底色上，深浅色主题都不会带出方框。
+			ui.Image(ui.NewBitmap(brandImage(96))).Label("TwinDesk").Style(s.Width(32), s.Height(32))
 			ui.Column().Style(s.Gap(2)).Children(func() {
 				ui.Text("TwinDesk").Style(s.FontSize(21), s.FontWeight(s.Bold))
 				ui.Text(p.status.Get).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))

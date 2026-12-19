@@ -3,9 +3,6 @@ package main
 import (
 	"bytes"
 	"context"
-	"image"
-	"image/color"
-	"image/draw"
 	"image/png"
 	"log"
 	"os/exec"
@@ -29,22 +26,10 @@ var (
 	emptyWorkingSet = syscall.NewLazyDLL("kernel32.dll").NewProc("K32EmptyWorkingSet")
 )
 
-// 直接绘制两块屏幕，图标随单文件程序发布。
+// 托盘图标直接由 brand.go 的品牌图形编码，避免三处各画一份、改一处漏一处。
 func trayIcon() []byte {
-	img := image.NewRGBA(image.Rect(0, 0, 32, 32))
-	fill := func(rect image.Rectangle, c color.RGBA) {
-		draw.Draw(img, rect, image.NewUniform(c), image.Point{}, draw.Src)
-	}
-	blue := color.RGBA{28, 99, 220, 255}
-	white := color.RGBA{244, 249, 255, 255}
-	fill(image.Rect(0, 2, 32, 30), blue)
-	for _, x := range []int{2, 18} {
-		fill(image.Rect(x, 8, x+12, 20), white)
-		fill(image.Rect(x+2, 10, x+10, 18), blue)
-		fill(image.Rect(x+4, 20, x+8, 24), white)
-	}
 	var buf bytes.Buffer
-	png.Encode(&buf, img)
+	png.Encode(&buf, brandImage(32))
 	return buf.Bytes()
 }
 

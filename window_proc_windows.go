@@ -28,7 +28,9 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 			switch item.id {
 			case boardID:
 				paintBoard(&item)
-			case connectID, listenID, confirmID, stopID:
+			case logoID:
+				paintBrandMark(&item)
+			case connectID, listenID, confirmID, stopID, clipID, fileID:
 				paintActionButton(&item)
 			}
 			return 1
@@ -110,8 +112,9 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 				update("请选择要断开的方向", false)
 			}
 		case clipID:
+			// 开关始终可点，但同步对象只能是所选设备，没选就先提示，避免看起来点了没反应。
 			if selectedPeer() == nil {
-				update("请先选择设备", false)
+				update("先在左侧选择要同步的电脑", false)
 				return 0
 			}
 			if toggleClipboard(selectedPeer) {

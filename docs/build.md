@@ -38,7 +38,7 @@ mygo build -platform android/arm64
 mygo build -platform android/arm{% endraw %}
 ~~~
 
-产物在 `dist/android-*` 下，`mygo.json` 只保留 Android 的 TV 横幅配置。
+产物固定落在 `dist/android/`（apk 与 aab），两个架构会写同一个目录，**必须一个架构构完就改名搬走再构下一个**，否则后一次会覆盖前一次。`mygo.json` 只保留 Android 的 TV 横幅配置。
 
 ## GitHub Actions
 

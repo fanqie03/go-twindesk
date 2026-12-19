@@ -102,16 +102,16 @@ jobs:
           cp androidinput/resources.gradle ~/.gradle/init.d/twindesk.gradle
           echo "TWINDESK_RES=$PWD/androidinput/res" >> "$GITHUB_ENV"
 
+      # mygo 的 Android 产物固定落在 dist/android/，两个架构先后构建会互相覆盖，
+      # 因此每构完一个架构就立刻改名搬走。
       - name: Build APKs
         run: |
-          mygo build -platform android/arm64
-          mygo build -platform android/arm
-
-      - name: Collect APKs
-        run: |
           mkdir -p out
-          cp "$(find dist/android-arm64 -name '*.apk' -print -quit)" out/TwinDesk-android-arm64.apk
-          cp "$(find dist/android-arm -name '*.apk' -print -quit)" out/TwinDesk-android-armv7.apk
+          mygo build -platform android/arm64
+          cp "$(find dist/android -maxdepth 1 -name '*.apk' -print -quit)" out/TwinDesk-android-arm64.apk
+          rm -rf dist/android
+          mygo build -platform android/arm
+          cp "$(find dist/android -maxdepth 1 -name '*.apk' -print -quit)" out/TwinDesk-android-armv7.apk
           ls -l out
 
       - name: Verify TV launch and accessibility metadata
@@ -123,6 +123,9 @@ jobs:
             grep -q 'BIND_ACCESSIBILITY_SERVICE' "$RUNNER_TEMP/manifest.xml"
             grep -q 'android.accessibilityservice' "$RUNNER_TEMP/manifest.xml"
           done
+          # 确认两个包没被后一次构建覆盖成同一架构。
+          unzip -l out/TwinDesk-android-arm64.apk | grep -q 'lib/arm64-v8a/'
+          unzip -l out/TwinDesk-android-armv7.apk | grep -q 'lib/armeabi-v7a/'
 
       - name: Checksum
         run: |

@@ -4,9 +4,9 @@
 
 Go TwinDesk 是一款轻量的局域网跨设备键鼠共享工具，使用 Go 与 MyGo 构建。优先控制常驻内存、安装包体积和后台资源使用。桌面端支持托盘常驻、设备自动发现、多设备屏幕排列、可信配对和自动重连。通信使用 TLS 1.3。参考 Deskflow 的跨屏交互、inukaasith/twindesk 的产品方向和 egoist/mygo-music 的 MyGo 桌面技术，本项目维护自己的通信协议。
 
-仓库为 GitHub 私有仓库 `fanqie03/go-twindesk`。当前代码版本由 mygo.json 标记为 0.5.0。
+仓库为 GitHub 私有仓库 `fanqie03/go-twindesk`。当前代码版本由 mygo.json 标记为 0.5.1。
 
-仓库维护 Windows（x64 与 ARM64）和 Android 三个目标。macOS 与 iOS 的源码和打包配置已删除（缺少实体设备与签名条件，无法验收），不要再恢复这些平台的构建入口。
+仓库维护 Windows（x64 与 ARM64）、Linux（amd64 与 arm64）和 Android 平台。macOS 与 iOS 的源码和打包配置已删除（缺少实体设备与签名条件，无法验收），不要再恢复这些平台的构建入口。
 
 ## 平台与角色
 
@@ -14,6 +14,7 @@ Go TwinDesk 是一款轻量的局域网跨设备键鼠共享工具，使用 Go �
 | --- | --- | --- | --- |
 | Windows x64 | 实体键鼠，最多四台对端 | 接收键鼠 | Win32 桌面程序，支持系统托盘与登录启动 |
 | Windows ARM64 | 实体键鼠，最多四台对端 | 接收键鼠 | 同源代码，`input_windows.go` 的 INPUT 布局两种架构一致 |
+| Linux amd64 / arm64 | 触控板主控 | uinput 接收键鼠 | X11 与 Wayland 均可作为接收端；依赖 /dev/uinput 权限 |
 | Android ARM64 / ARMv7 | 手机和平板触控板、TV 遥控器 | 无障碍服务接收键鼠 | UI 需适配手机、平板和电视焦点导航 |
 
 Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，平板或横屏宽屏采用左右分栏，电视端使用 Leanback 启动入口和遥控器焦点导航。维护 Android 页面时要同时考虑触屏、方向键、确认键和返回键操作。
@@ -46,6 +47,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - `board_windows.go`、`layout.go`：多设备屏幕排列、方向与坐标映射。
 - `companion.go`：Android 触控板与 TV 界面。
 - `input_windows.go`（x64 与 ARM64 共用）、`input_android.go`、`androidinput/`：Windows 输入注入、Android 无障碍接收支持及其平台资源。
+- input_linux.go：Linux uinput 接收端和 Linux 桌面触控板入口；不依赖 X11/Wayland 合成器输入 API。
 - `link.go`、`protocol.go`、`transfer.go`、`receiver.go`：TLS 会话、帧协议、心跳与事件传输。
 - `discovery.go`：局域网 UDP 设备发现。
 - `trust.go`：可信设备和身份材料持久化。
@@ -98,6 +100,7 @@ Android 需要 JDK 21、Android SDK 和 NDK，并按 `docs/build.md` 设置 `TWI
 
 ## 交付状态与待验证事项
 
-仓库包含 Windows 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 与 Android 的跨屏与触控手感、Android 手机/平板/TV 的遥控体验、剪贴板与文件传输并发、长时间运行的内存占用，以及更新失败回滚。更新流程按架构只认对应的 Windows 压缩包。
+仓库包含 Windows、Linux 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 跨屏与触控手感、Linux X11/Wayland 输入注入、Android 手机/平板/TV 遥控、剪贴板与文件传输并发、长时间运行的内存占用，以及更新失败回滚。更新流程按架构只认对应的 Windows 压缩包。
+Linux amd64/arm64 桌面端使用 MyGo 窗口，接收输入通过 uinput 注入，要求系统启用 uinput 且运行用户有 /dev/uinput 读写权限。当前不提供 Linux 实体键鼠全局捕获、屏幕排列和跨屏边缘切换；文本输入仅有 US 键位映射，不支持非 ASCII 字符。X11 与 Wayland 接收功能仍需分别进行实体设备验收。
 
 更完整的用户操作说明、协议限制和平台构建步骤以仓库 `README.md` 为准。

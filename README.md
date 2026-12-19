@@ -6,7 +6,7 @@
 
 TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的局域网跨设备键鼠共享工具：单文件 exe 约 9 MB，托盘常驻内存约 3 MB，没有 Electron、WebView 或安装程序。设备直接连接，配对后记住彼此身份；桌面端可将多台电脑排列在画布上，指针移过相接的屏幕边缘即可切换。
 
-> 当前版本 **0.5.0**。只维护 Windows（x64 / ARM64）与 Android 三个构建目标：macOS 与 iOS 缺少实体设备与签名条件，相关代码和打包配置已移除。测试构建不代表已完成全部实体设备验收。
+> 当前版本 **0.5.1**。维护 Windows（x64 / ARM64）、Linux（amd64 / arm64）与 Android 构建目标。Linux 桌面端可作为触控板主控或通过 uinput 接收键鼠；Windows 桌面端仍提供实体键鼠跨屏主控和排列画布。macOS 与 iOS 相关代码和打包配置已移除。Linux 版本仍需在 X11 与 Wayland 真机环境验收。
 
 ## 支持的平台
 
@@ -14,9 +14,10 @@ TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的
 | --- | --- | --- | --- |
 | Windows x64 | 实体键鼠，最多同时连接四台对端 | 接收键鼠 | Win32 桌面程序、系统托盘、登录启动 |
 | Windows ARM64 | 实体键鼠，最多同时连接四台对端 | 接收键鼠 | 高通骁龙等 ARM 设备，与 x64 同源代码 |
+| Linux amd64 / arm64 | 触控板主控 | 通过 uinput 接收键鼠 | X11 与 Wayland 均可接收；需要 /dev/uinput 权限 |
 | Android ARM64 / ARMv7 | 手机、平板触控板和 TV 遥控器 | 无障碍服务接收键鼠 | 手机、宽屏与 TV 使用适配布局 |
 
-建议连接设备使用相近版本。Windows 与 Android 之间的实体跨屏和移动端触控板要求对端运行支持相应协议的版本。
+建议连接设备使用相近版本。Windows 实体跨屏和 Android/Linux 触控板控制要求对端运行支持相应协议的版本。
 
 ## 开始使用
 
@@ -35,6 +36,7 @@ TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的
 - 桌面端屏幕排列与跨屏坐标映射，支持多显示器布局与四台对端并发。
 - Windows 桌面端同步文字和 PNG 剪贴板、发送文件，面板按钮与托盘菜单共用开关。
 - Android 触控板、TV 遥控器和无障碍接收。
+- Linux 桌面触控板主控和 uinput 键鼠接收，兼容 X11 与 Wayland。
 - 桌面端检查 GitHub Release，校验下载资产大小与 SHA-256 后更新。
 
 ## 构建
@@ -48,7 +50,7 @@ mygo build -platform windows/amd64 --skip-installer -o dist
 # ARM64 设备把上面一行换成：mygo build -platform windows/arm64 --skip-installer -o dist
 ~~~
 
-Android 需要 JDK 21、Android SDK 与 NDK。`Build packages` 工作流会自动完成两个平台的打包，产物附有 `SHA256SUMS.txt`。推送 `v*` 标签即生成正式 Release。详见[构建指南](docs/build.md)。
+Linux 可在 amd64 或 arm64 主机使用 Go 构建；接收端需加载 uinput 内核模块并授予当前用户访问 /dev/uinput 的权限。Android 需要 JDK 21、Android SDK 与 NDK。Build packages 工作流会自动完成各平台打包，产物附有 SHA256SUMS.txt。推送 v* 标签即生成正式 Release。详见[构建指南](docs/build.md)。
 
 ## 项目文档
 

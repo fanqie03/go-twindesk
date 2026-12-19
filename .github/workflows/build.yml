@@ -76,6 +76,41 @@ jobs:
             dist/TwinDesk-windows-${{ matrix.arch }}.zip
             dist/SHA256SUMS.txt
 
+  linux:
+    name: Linux ${{ matrix.arch }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - arch: amd64
+          - arch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Build Linux TwinDesk
+        run: |
+          mkdir -p dist
+          CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.arch }} go build -trimpath -ldflags="-s -w" -o dist/TwinDesk .
+          chmod 0755 dist/TwinDesk
+          cd dist
+          tar -czf TwinDesk-linux-${{ matrix.arch }}.tar.gz TwinDesk
+          sha256sum TwinDesk-linux-${{ matrix.arch }}.tar.gz > SHA256SUMS.txt
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: linux-${{ matrix.arch }}
+          if-no-files-found: error
+          path: |
+            dist/TwinDesk-linux-${{ matrix.arch }}.tar.gz
+            dist/SHA256SUMS.txt
+
   android:
     name: Android ARM64 + ARMv7
     runs-on: ubuntu-latest
@@ -143,7 +178,7 @@ jobs:
 
   release:
     name: Attach assets to release
-    needs: [windows, android]
+    needs: [windows, linux, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     steps:
@@ -154,7 +189,7 @@ jobs:
       - name: Merge checksums
         run: |
           mkdir -p release
-          find assets \( -name '*.apk' -o -name '*.zip' \) -exec cp {} release/ \;
+          find assets \( -name '*.apk' -o -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release/ \;
           cat assets/*/SHA256SUMS.txt | sort -k2 > release/SHA256SUMS.txt
           cat release/SHA256SUMS.txt
 
@@ -162,6 +197,7 @@ jobs:
         with:
           files: |
             release/*.zip
+            release/*.tar.gz
             release/*.apk
             release/SHA256SUMS.txt
           fail_on_unmatched_files: true

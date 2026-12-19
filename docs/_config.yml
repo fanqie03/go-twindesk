@@ -1,0 +1,12 @@
+title: Go TwinDesk
+lang: zh-CN
+markdown: kramdown
+permalink: /:basename.html
+exclude:
+  - _layouts
+  - _config.yml
+defaults:
+  - scope:
+      path: ""
+    values:
+      layout: twin

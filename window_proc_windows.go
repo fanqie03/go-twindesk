@@ -109,6 +109,22 @@ func windowProc(hwnd, msg, w, l uintptr) uintptr {
 			} else {
 				update("请选择要断开的方向", false)
 			}
+		case clipID:
+			if selectedPeer() == nil {
+				update("请先选择设备", false)
+				return 0
+			}
+			if toggleClipboard(selectedPeer) {
+				update("剪贴板同步已开启 · 只同步当前选中设备", false)
+			} else {
+				update("剪贴板同步已关闭", false)
+			}
+		case fileID:
+			if peer := selectedPeer(); peer != nil {
+				chooseFile(peer)
+			} else {
+				update("请先选择设备", false)
+			}
 		}
 		return 0
 	}

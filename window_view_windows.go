@@ -79,7 +79,11 @@ func view() {
 	peersHeader := add("STATIC", "已连接设备", 0, 0, 24, 506, 426, 26)
 	sendMessage.Call(peersHeader, 0x30, titleFont, 1)
 	connectedList = add("STATIC", "", 0, 0, 24, 538, 426, 74)
-	add("STATIC", "拖入文件发送 · 托盘菜单可管理剪贴板同步", 0, 0, 24, 630, 426, 30)
+	// 共享入口与托盘菜单共用状态，按钮文字反映剪贴板同步是否开启。
+	clipButton = add("BUTTON", "剪贴板同步：已关闭", clipID, 0xB, 24, 626, 206, 34)
+	fileButton = add("BUTTON", "发送文件…", fileID, 0xB, 238, 626, 212, 34)
+	enable.Call(clipButton, 0)
+	enable.Call(fileButton, 0)
 	header := add("STATIC", "屏幕排列", 0, 0, 482, 24, 200, 30)
 	sendMessage.Call(header, 0x30, titleFont, 1)
 	add("BUTTON", "−", smallerID, 0, 722, 20, 38, 32)

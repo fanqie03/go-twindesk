@@ -37,7 +37,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 ### P2
 
 - 检查 GitHub Release 并校验更新资产后升级。
-- 剪贴板同步与局域网传文件：代码仍在，但未完成验证，文档中不对外说明。
+- Windows 剪贴板同步与局域网传文件：面板按钮、托盘菜单和拖放三个入口共用一套状态，功能可用但真机验证仍未完成。
 
 ## 架构和关键文件
 
@@ -48,13 +48,13 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - `link.go`、`protocol.go`、`transfer.go`、`receiver.go`：TLS 会话、帧协议、心跳与事件传输。
 - `discovery.go`：局域网 UDP 设备发现。
 - `trust.go`：可信设备和身份材料持久化。
-- `sharing.go`、`sharing_desktop.go`：桌面端会话内共享通道（未验证，不在文档中宣传）。
+- `sharing.go`、`sharing_desktop.go`：桌面端剪贴板同步与文件传输，含面板按钮状态同步。
 - `updates_desktop.go`：桌面端 GitHub Release 检查和更新。
 - `mygo.json`：应用版本、标识符和 Android TV 横幅配置。
-- `.github/workflows/build.yml`：Windows 与 Android 打包流程，推送 `v*` 标签时附加到 Release。
-- `.github/workflows/pages.yml`：校验并发布 `docs/` 静态站点。
-- `scripts/build_all.py`：本机 Windows 构建 + GitHub Android 产物汇总。`scripts/build_docs.py`：把 `docs/src/*.md` 渲染成 `docs/*.html`。
-- `docs/src/`：用户指南、架构、安全与构建文档的 Markdown 源文件。`docs/*.html`：生成后提交的静态页面。`assets/`：项目品牌图形。
+- `.github/workflows/build.yml`：Windows 与 Android 打包流程，推送 `v*` 标签时创建 Release 并附加安装包与 `SHA256SUMS.txt`。
+- `.github/workflows/pages.yml`：用 Jekyll 构建 `docs/`，并校验各页 `.html` 与站内链接。
+- `scripts/build_all.py`：本机 Windows 构建 + GitHub Android 产物汇总。
+- `docs/`：Jekyll 站点，`_config.yml` 定义布局与 `permalink`，各页 Markdown 顶部带 `permalink` 前置数据。`assets/`：项目品牌图形。
 
 ## 协议和资源约束
 
@@ -71,7 +71,8 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - 新增或修改的关键逻辑要写清楚中文注释，说明协议约束、平台限制、资源生命周期或不直观的决策。注释应解释原因，避免逐行复述代码。
 - 保持依赖和构建产物精简。不要把签名密钥、配对私钥或个人配置写入仓库。
 - UI 改动需保留键盘、触屏和 Android TV 遥控器的可操作性。
-- 改动文档时修改 `docs/src/*.md` 并运行 `python scripts/build_docs.py`，`docs` 下的 HTML 必须同步提交，否则站点工作流会失败。
+- 改动文档时新增 `docs/*.md` 并带 `title`、`permalink` 前置数据；站点由 Jekyll 在 CI 构建，不要提交生成后的 HTML 页面（`docs/index.html` 是手写的独立页面，例外）。
+- 剪贴板与文件的入口要保持一致：面板按钮、托盘菜单项、拖放都走 `clipEnabled` 与 `selectedPeer`，新增入口必须同步 `syncShareButtons`。
 - 变更跨版本协议、存储格式、设备身份或更新流程时，检查旧版本兼容与中断恢复行为。
 
 ## 构建和本地检查
@@ -84,10 +85,14 @@ go vet ./...
 go build -trimpath -ldflags '-s -w -H=windowsgui' -o dist/TwinDesk.exe .
 ```
 
-Android 需要 JDK 21、Android SDK 和 NDK，并按 `docs/src/build.md` 设置 `TWINDESK_RES` 与 Gradle 初始化资源。文档站点用 `python scripts/build_docs.py` 生成。
+Android 需要 JDK 21、Android SDK 和 NDK，并按 `docs/build.md` 设置 `TWINDESK_RES` 与 Gradle 初始化资源。
+
+发版只靠标签：先改 `mygo.json` 的 `version`，再 `git tag vX.Y.Z && git push origin vX.Y.Z`。`Build packages` 工作流会用内置 `GITHUB_TOKEN` 创建同名 Release，附加 `TwinDesk-windows-x64.zip`、两个 APK 和合并后的 `SHA256SUMS.txt`；手动触发只产出 Actions 构建产物。
+
+站点用 Jekyll 构建，改动后本地可跑 `bundle exec jekyll build --source docs --destination _site` 验证。
 
 ## 交付状态与待验证事项
 
-仓库包含 Windows 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 与 Android 的跨屏与触控手感、Android 手机/平板/TV 的遥控体验、长时间运行的内存占用，以及更新失败回滚。
+仓库包含 Windows 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 与 Android 的跨屏与触控手感、Android 手机/平板/TV 的遥控体验、剪贴板与文件传输并发、长时间运行的内存占用，以及更新失败回滚。更新流程只认 `TwinDesk-windows-x64.zip`。
 
 更完整的用户操作说明、协议限制和平台构建步骤以仓库 `README.md` 为准。

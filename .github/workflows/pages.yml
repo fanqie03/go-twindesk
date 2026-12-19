@@ -5,9 +5,8 @@ on:
     branches: [main]
     paths:
       - 'docs/**'
-      - 'scripts/build_docs.py'
-      - 'mygo.json'
       - '.github/workflows/pages.yml'
+      - 'CHANGELOG.md'
   workflow_dispatch:
 
 permissions:
@@ -20,22 +19,47 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - uses: actions/setup-python@v5
+      - name: Build site with Jekyll
+        uses: actions/jekyll-build-pages@v1
         with:
-          python-version: '3.12'
+          source: ./docs
+          destination: ./_site
 
-      - name: Render docs and verify committed pages
+      - name: Verify every documented page exists
         run: |
-          python scripts/build_docs.py
-          git diff --exit-code -- docs || {
-            echo "::error::docs 下的静态页面与 docs/src 不一致，请在本地运行 python scripts/build_docs.py 后提交。"
-            exit 1
-          }
+          missing=0
+          for page in index quick-start user-guide architecture security build changelog; do
+            if [ ! -f "_site/$page.html" ]; then
+              echo "::error::缺少 /$page.html，站内链接会回退到首页"
+              missing=1
+            fi
+          done
+          exit $missing
+
+      - name: Verify internal links resolve
+        run: |
+          python3 - <<'PY'
+          import pathlib, re, sys
+
+          root = pathlib.Path("_site")
+          missing = []
+          for page in root.glob("*.html"):
+              for href in re.findall(r'href="([^"]+)"', page.read_text(encoding="utf-8")):
+                  if href.startswith(("http://", "https://", "#", "mailto:")):
+                      continue
+                  target = (page.parent / href.split("#")[0]).resolve()
+                  if not target.exists():
+                      missing.append(f"{page.name} -> {href}")
+          if missing:
+              print("\n".join(missing))
+              sys.exit("存在无法跳转的站内链接")
+          print("站内链接全部可达。")
+          PY
 
       - name: Save site artifact
         uses: actions/upload-artifact@v4
         with:
           name: twindesk-project-site
-          path: ./docs
+          path: ./_site
           if-no-files-found: error
           retention-days: 30

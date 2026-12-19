@@ -2,7 +2,7 @@
 
 <p align="center"><img src="assets/twindesk-mark.svg" alt="Go TwinDesk 标志" width="112"></p>
 <p align="center"><strong>一套键鼠，跨过屏幕边缘。</strong><br>在局域网设备之间共享键盘和鼠标。</p>
-<p align="center"><a href="https://github.com/fanqie03/go-twindesk/actions/workflows/build.yml">构建状态</a> · <a href="docs/src/quick-start.md">快速开始</a> · <a href="docs/src/architecture.md">架构说明</a> · <a href="docs/src/security.md">安全与隐私</a></p>
+<p align="center"><a href="https://github.com/fanqie03/go-twindesk/actions/workflows/build.yml">构建状态</a> · <a href="docs/quick-start.md">快速开始</a> · <a href="docs/architecture.md">架构说明</a> · <a href="docs/security.md">安全与隐私</a></p>
 
 TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的局域网跨设备键鼠共享工具。设备直接连接，配对后记住彼此身份；桌面端可将多台电脑排列在画布上，指针移过相接的屏幕边缘即可切换。
 
@@ -24,7 +24,7 @@ TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的
 3. 选择设备位置并发起连接。首次配对时，核对两端显示的完整校验码，再分别确认。
 4. 在屏幕排列画布上拖动对端屏幕，调整与本机的相邻方向。把指针移向相接边缘即可切换；按 **F12** 返回本机。
 
-更详细的安装、配对和常见问题说明见[快速开始](docs/src/quick-start.md)。
+更详细的安装、配对和常见问题说明见[快速开始](docs/quick-start.md)。
 
 ## 功能
 
@@ -32,6 +32,7 @@ TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的
 - TLS 1.3 加密连接；首次核对配对校验码，之后按公钥身份验证。
 - 保存设备信任，支持撤销；会话中断后指数退避重连，并校验原设备身份。
 - 桌面端屏幕排列与跨屏坐标映射，支持多显示器布局与四台对端并发。
+- Windows 桌面端同步文字和 PNG 剪贴板、发送文件，面板按钮与托盘菜单共用开关。
 - Android 触控板、TV 遥控器和无障碍接收。
 - 桌面端检查 GitHub Release，校验下载资产大小与 SHA-256 后更新。
 
@@ -45,17 +46,17 @@ go vet ./...
 go build -trimpath -ldflags '-s -w -H=windowsgui' -o dist/TwinDesk.exe .
 ~~~
 
-Android 需要 JDK 21、Android SDK 与 NDK。`Build packages` 工作流会自动完成两个平台的打包，产物附有 `SHA256SUMS.txt`。详见[构建指南](docs/src/build.md)。
+Android 需要 JDK 21、Android SDK 与 NDK。`Build packages` 工作流会自动完成两个平台的打包，产物附有 `SHA256SUMS.txt`。推送 `v*` 标签即生成正式 Release。详见[构建指南](docs/build.md)。
 
 ## 项目文档
 
-文档源文件在 `docs/src`，用 `python scripts/build_docs.py` 渲染成 `docs` 下的静态页面。
+`docs` 目录由 Jekyll 构建，每个页面带 `permalink`，输出固定的 `.html` 路径。
 
-- [快速开始](docs/src/quick-start.md)
-- [用户指南](docs/src/user-guide.md)
-- [架构说明](docs/src/architecture.md)
-- [安全与隐私](docs/src/security.md)
-- [构建与发布](docs/src/build.md)
+- [快速开始](docs/quick-start.md)
+- [用户指南](docs/user-guide.md)
+- [架构说明](docs/architecture.md)
+- [安全与隐私](docs/security.md)
+- [构建与发布](docs/build.md)
 - [变更记录](CHANGELOG.md)
 
 ## 参考项目

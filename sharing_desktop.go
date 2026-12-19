@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"unicode/utf8"
+	"unsafe"
 )
 
 var stopClipboard func()
@@ -91,6 +92,27 @@ func receiveClip(peer *session, kind int32, data []byte) {
 		lastClip = sha256.Sum256(stored)
 	})
 }
+
+// 面板按钮和托盘菜单操作同一份 clipEnabled 状态。按钮文字必须跟着状态走，
+// 否则托盘里切换后在面板上看不出当前是否在发送剪贴板。
+func syncShareButtons() {
+	if clipButton == 0 {
+		return
+	}
+	label := "剪贴板同步：已关闭"
+	if clipEnabled.Load() {
+		label = "剪贴板同步：已开启"
+	}
+	setText.Call(clipButton, uintptr(unsafe.Pointer(wide(label))))
+	// 没有选中设备时共享无处发送，两个入口都禁用。
+	var ready uintptr
+	if selectedPeer() != nil {
+		ready = 1
+	}
+	enable.Call(clipButton, ready)
+	enable.Call(fileButton, ready)
+}
+
 func sendFileTo(peer *session, path string) {
 	if peer == nil || peer.sharing.Load() == nil {
 		shareNotice("请先连接支持文件传输的桌面设备")

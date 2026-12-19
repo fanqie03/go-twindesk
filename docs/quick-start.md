@@ -1,3 +1,8 @@
+---
+title: 快速开始
+permalink: /quick-start.html
+---
+
 # 快速开始
 
 TwinDesk 用一套键鼠控制局域网里的多台电脑。当前提供 Windows x64 桌面端和 Android 手机、平板、TV 端。
@@ -8,10 +13,12 @@ TwinDesk 用一套键鼠控制局域网里的多台电脑。当前提供 Windows
 
 ## 获取安装包
 
-- Windows：仓库 Release 里的 `TwinDesk-windows-x64.zip`，解压后运行 `TwinDesk.exe`，无需安装。
-- Android：仓库 Release 里的 `TwinDesk-android-arm64.apk`（多数手机、平板和 TV）或 `TwinDesk-android-armv7.apk`（仅支持 32 位 ARM 的老设备）。
+安装包从仓库 Release 的 `latest` 下载，文件名固定，可直接引用：
 
-也可以在 GitHub Actions 的构建产物里下载同一份文件。安装前请用 Release 附带的 `SHA256SUMS.txt` 校验下载内容。
+- Windows：`TwinDesk-windows-x64.zip`，解压后运行 `TwinDesk.exe`，无需安装。
+- Android：`TwinDesk-android-arm64.apk`（多数手机、平板和 TV）或 `TwinDesk-android-armv7.apk`（仅支持 32 位 ARM 的老设备）。
+
+每个 Release 附带 `SHA256SUMS.txt`，安装前建议先校验。
 
 ## 建立连接
 
@@ -24,7 +31,7 @@ TwinDesk 用一套键鼠控制局域网里的多台电脑。当前提供 Windows
 
 ## 平台权限
 
-- Android 接收端需要在系统无障碍设置中启用 TwinDesk 服务，TV 端还需要允许悬浮窗以外的常规联网权限。
+- Android 接收端需要在系统无障碍设置中启用 TwinDesk 服务。
 - Windows 首次连接需要在防火墙提示中允许专用网络访问。
 - Windows 权限隔离可能阻止控制以管理员身份运行的窗口或安全桌面。
 

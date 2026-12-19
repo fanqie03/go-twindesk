@@ -35,6 +35,7 @@ var (
 	defaultProc                                          = user.NewProc("DefWindowProcW")
 	window, edit, status, connect, listen, confirm, stop uintptr
 	deviceList, layoutList                               uintptr
+	clipButton, fileButton                               uintptr
 	current                                              *session // 仅用于正在配对的连接或本机接收模式
 	peersByEdge                                          [4]*session
 	connectedList                                        uintptr
@@ -54,6 +55,8 @@ const (
 	smallerID
 	fitID
 	largerID
+	clipID
+	fileID
 )
 
 func wide(s string) *uint16 {
@@ -106,6 +109,7 @@ func update(message string, verify bool) {
 	}
 	enable.Call(stop, busy)
 	enable.Call(confirm, ask)
+	syncShareButtons()
 	if tray != nil {
 		tray.SetToolTip("TwinDesk · " + message)
 		disconnectItem.SetEnabled(busy == 1)

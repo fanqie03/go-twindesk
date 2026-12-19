@@ -2,7 +2,10 @@
 
 package main
 
-import "unsafe"
+import (
+	"image"
+	"unsafe"
+)
 
 type bitmapInfoHeader struct {
 	size          uint32
@@ -15,22 +18,32 @@ type bitmapInfoHeader struct {
 	clrImportant  uint32
 }
 
+// brandDIB 把品牌图形写成顶向下的 32 位 BGRA DIB 段（保留预乘 alpha），
+// 面板绘制与窗口图标共用；调用方负责 DeleteObject 释放位图。
+func brandDIB(mark *image.RGBA) uintptr {
+	size := mark.Bounds().Dx()
+	bmi := bitmapInfoHeader{size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), width: int32(size), height: -int32(size), planes: 1, bits: 32}
+	var bits unsafe.Pointer
+	bitmap, _, _ := gdi.NewProc("CreateDIBSection").Call(0, uintptr(unsafe.Pointer(&bmi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bitmap == 0 || bits == nil {
+		return 0
+	}
+	px := unsafe.Slice((*byte)(bits), size*size*4)
+	for i := 0; i < size*size; i++ {
+		px[i*4], px[i*4+1], px[i*4+2], px[i*4+3] = mark.Pix[i*4+2], mark.Pix[i*4+1], mark.Pix[i*4], mark.Pix[i*4+3]
+	}
+	return bitmap
+}
+
 // 标题栏和任务栏图标用同一份品牌图形生成，避免面板有 logo、任务栏还是默认图标。
-// Windows 需要色彩位图加一张单色掩码（1 表示透明），所以这里直接写 DIB 像素，
-// 不再为图标单独维护一份资源文件。
+// Windows 图标需要色彩位图加一张单色掩码（1 表示透明），掩码按 alpha 是否为零生成，
+// 图标的边缘由色彩位图自身的 alpha 继续做平滑。
 func applyWindowIcon(hwnd uintptr) {
 	const n = 32
 	mark := brandImage(n)
-	bmi := bitmapInfoHeader{size: uint32(unsafe.Sizeof(bitmapInfoHeader{})), width: n, height: -n, planes: 1, bits: 32}
-	var bits unsafe.Pointer
-	color, _, _ := gdi.NewProc("CreateDIBSection").Call(0, uintptr(unsafe.Pointer(&bmi)), 0, uintptr(unsafe.Pointer(&bits)), 0, 0)
-	if color == 0 || bits == nil {
+	color := brandDIB(mark)
+	if color == 0 {
 		return
-	}
-	// 顶向下的 32 位 DIB 是 BGRA；alpha 由掩码表达，像素本身统一不透明。
-	px := unsafe.Slice((*byte)(bits), n*n*4)
-	for i := 0; i < n*n; i++ {
-		px[i*4], px[i*4+1], px[i*4+2], px[i*4+3] = mark.Pix[i*4+2], mark.Pix[i*4+1], mark.Pix[i*4], 255
 	}
 	mask := make([]byte, n*4)
 	for y := 0; y < n; y++ {

@@ -73,7 +73,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - UI 改动需保留键盘、触屏和 Android TV 遥控器的可操作性。
 - 改动文档时新增 `docs/*.md` 并带 `title`、`permalink` 前置数据；站点由 Jekyll 在 CI 构建，不要提交生成后的 HTML 页面（`docs/index.html` 是手写的独立页面，例外）。
 - 剪贴板与文件的入口要保持一致：面板按钮、托盘菜单项、拖放都走 `clipEnabled` 与 `selectedPeer`，新增入口必须同步 `syncShareButtons`。剪贴板按钮始终可点（无目标时提示选设备），发送文件按钮仅在选中设备后启用。
-- 品牌图形只在 `brand.go` 维护一份 32 格网格：`paint_windows.go` 的 `paintBrandMark`、`icon_windows.go` 的窗口图标、`trayIcon()` 与 Android 头部都引用它，改形状时四处一起改。
+- 品牌图形只在 `brand.go` 维护：它按站点 `docs/assets/twindesk-mark.svg` 的 128 格几何现场光栅化，`paint_windows.go` 的 `paintBrandMark`、`icon_windows.go` 的窗口图标、`trayIcon()` 与 Android 头部都引用它。站点 logo 改动时要同步修改 `brand.go` 的常量与绘制顺序。
 - 变更跨版本协议、存储格式、设备身份或更新流程时，检查旧版本兼容与中断恢复行为。
 
 ## 构建和本地检查

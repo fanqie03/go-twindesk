@@ -2,6 +2,9 @@ package main
 
 import (
 	"fmt"
+	"image"
+	"image/color"
+	"image/draw"
 	"syscall"
 	"unsafe"
 )
@@ -159,12 +162,10 @@ func paintBoard(item *drawItem) {
 	}
 }
 
-// 品牌图形与 Android 头部、托盘图标同源：圆角蓝底上并排两块屏幕。
-// 面板里直接用 GDI 画，避免为一个 48 像素的图形引入位图解码。
-const brandBlue = 0xDC631C // #1C63DC 的 COLORREF
-
+// 品牌图形由 brand.go 按站点 logo 的几何光栅化。静态控件的底色就是 canvasColor，
+// 先把透明区域压成该底色再整块 StretchBlt：比 AlphaBlend 可靠（同一份 DIB 段在
+// 部分环境下 AlphaBlend 直接失败），面板上看到的边缘与抗锯齿也完全一致。
 func paintBrandMark(item *drawItem) {
-	dc := item.dc
 	box := item.rect
 	w, h := box.right-box.left, box.bottom-box.top
 	if w <= 0 || h <= 0 {
@@ -175,19 +176,23 @@ func paintBrandMark(item *drawItem) {
 		size = h
 	}
 	x, y := box.left+(w-size)/2, box.top+(h-size)/2
-	saved, _, _ := gdi.NewProc("SaveDC").Call(dc)
-	defer gdi.NewProc("RestoreDC").Call(dc, saved)
-	nullPen, _, _ := gdi.NewProc("GetStockObject").Call(8) // NULL_PEN：圆角块只填充
-	selectObject.Call(dc, nullPen)
-	selectObject.Call(dc, solid(dc, brandBlue))
-	gdi.NewProc("RoundRect").Call(dc, uintptr(x), uintptr(y), uintptr(x+size), uintptr(y+size), uintptr(size/5), uintptr(size/5))
-	// 按 32 格网格摆放两块屏幕、内屏与底座，和 brand.go 的位图比例保持一致。
-	at := func(v int32) int32 { return x + v*size/32 }
-	for _, sx := range []int32{2, 18} {
-		fill(dc, rect32{at(sx), at(8), at(sx + 12), at(20)}, 0xffffff)
-		fill(dc, rect32{at(sx + 2), at(10), at(sx + 10), at(18)}, brandBlue)
-		fill(dc, rect32{at(sx + 4), at(20), at(sx + 8), at(24)}, 0xffffff)
+	mark := brandImage(int(size))
+	plate := image.NewRGBA(mark.Bounds())
+	// canvasColor 是 COLORREF（0x00bbggrr）：低字节红、然后是绿、最后是蓝。
+	draw.Draw(plate, plate.Bounds(), image.NewUniform(color.RGBA{
+		R: uint8(canvasColor & 0xff), G: uint8((canvasColor >> 8) & 0xff), B: uint8((canvasColor >> 16) & 0xff), A: 255,
+	}), image.Point{}, draw.Src)
+	draw.Draw(plate, plate.Bounds(), mark, image.Point{}, draw.Over)
+	bitmap := brandDIB(plate)
+	if bitmap == 0 {
+		return
 	}
+	mem, _, _ := gdi.NewProc("CreateCompatibleDC").Call(item.dc)
+	previous, _, _ := selectObject.Call(mem, bitmap)
+	gdi.NewProc("StretchBlt").Call(item.dc, uintptr(x), uintptr(y), uintptr(size), uintptr(size), mem, 0, 0, uintptr(size), uintptr(size), 0x00CC0020)
+	selectObject.Call(mem, previous)
+	gdi.NewProc("DeleteDC").Call(mem)
+	gdi.NewProc("DeleteObject").Call(bitmap)
 }
 
 // 主操作采用 owner-draw 是为了与托盘版的青绿色品牌色一致，同时保留原生按钮的

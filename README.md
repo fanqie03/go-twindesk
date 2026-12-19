@@ -6,13 +6,14 @@
 
 TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的局域网跨设备键鼠共享工具。设备直接连接，配对后记住彼此身份；桌面端可将多台电脑排列在画布上，指针移过相接的屏幕边缘即可切换。
 
-> 当前版本 **0.5.0**。只维护 Windows x64 与 Android 两个构建目标：macOS 与 iOS 缺少实体设备与签名条件，相关代码和打包配置已移除。测试构建不代表已完成全部实体设备验收。
+> 当前版本 **0.5.0**。只维护 Windows（x64 / ARM64）与 Android 三个构建目标：macOS 与 iOS 缺少实体设备与签名条件，相关代码和打包配置已移除。测试构建不代表已完成全部实体设备验收。
 
 ## 支持的平台
 
 | 平台 | 主控 | 接收 | 说明 |
 | --- | --- | --- | --- |
 | Windows x64 | 实体键鼠，最多同时连接四台对端 | 接收键鼠 | Win32 桌面程序、系统托盘、登录启动 |
+| Windows ARM64 | 实体键鼠，最多同时连接四台对端 | 接收键鼠 | 高通骁龙等 ARM 设备，与 x64 同源代码 |
 | Android ARM64 / ARMv7 | 手机、平板触控板和 TV 遥控器 | 无障碍服务接收键鼠 | 手机、宽屏与 TV 使用适配布局 |
 
 建议连接设备使用相近版本。Windows 与 Android 之间的实体跨屏和移动端触控板要求对端运行支持相应协议的版本。
@@ -38,12 +39,13 @@ TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的
 
 ## 构建
 
-Windows x64 需要 Go 1.27.3 或兼容的更新版本，以及与本仓库依赖一致的 MyGo 命令行：
+Windows（x64 / ARM64）需要 Go 1.27.3 或兼容的更新版本，以及与本仓库依赖一致的 MyGo 命令行：
 
 ~~~powershell
 go test ./...
 go vet ./...
 mygo build -platform windows/amd64 --skip-installer -o dist
+# ARM64 设备把上面一行换成：mygo build -platform windows/arm64 --skip-installer -o dist
 ~~~
 
 Android 需要 JDK 21、Android SDK 与 NDK。`Build packages` 工作流会自动完成两个平台的打包，产物附有 `SHA256SUMS.txt`。推送 `v*` 标签即生成正式 Release。详见[构建指南](docs/build.md)。

@@ -209,7 +209,9 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 	}
 }
 
-// Windows x64 的 INPUT 结构共 40 字节，键盘和鼠标共用的联合体从偏移 8 开始。
+// Windows x64 与 ARM64 的 INPUT 结构都是 40 字节：指针同宽 8 字节，
+// 键盘和鼠标共用的联合体从偏移 8 开始，因此这里按 uint32 数组手工布局，
+// 不必区分架构。若将来支持 32 位 Windows，结构会变成 28 字节，这段需要重写。
 func inject(e event) bool {
 	var input [10]uint32
 	if e.Kind == key {

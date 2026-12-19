@@ -5,7 +5,7 @@ permalink: /quick-start.html
 
 # 快速开始
 
-TwinDesk 用一套键鼠控制局域网里的多台电脑。当前提供 Windows x64 桌面端和 Android 手机、平板、TV 端。
+TwinDesk 用一套键鼠控制局域网里的多台电脑。当前提供 Windows x64 / ARM64 桌面端和 Android 手机、平板、TV 端。
 
 ## 准备设备
 
@@ -15,7 +15,7 @@ TwinDesk 用一套键鼠控制局域网里的多台电脑。当前提供 Windows
 
 安装包从仓库 Release 的 `latest` 下载，文件名固定，可直接引用：
 
-- Windows：`TwinDesk-windows-x64.zip`，解压后运行 `TwinDesk.exe`，无需安装。
+- Windows：`TwinDesk-windows-x64.zip`（Intel/AMD 电脑）或 `TwinDesk-windows-arm64.zip`（骁龙等 ARM 电脑），解压后运行 `TwinDesk.exe`，无需安装。拿不准时在「设置 → 系统 → 系统信息」里看「系统类型」。
 - Android：`TwinDesk-android-arm64.apk`（多数手机、平板和 TV）或 `TwinDesk-android-armv7.apk`（仅支持 32 位 ARM 的老设备）。
 
 每个 Release 附带 `SHA256SUMS.txt`，安装前建议先校验。

@@ -7,12 +7,12 @@ permalink: /architecture.html
 
 ## 组件分层
 
-平台输入与窗口能力隔离在平台文件中，协议和状态管理由通用 Go 代码实现。MyGo 提供平台桥接；Android 无障碍服务作为原生资源打包。当前只有 Windows 桌面端和 Android 端两种构建目标。
+平台输入与窗口能力隔离在平台文件中，协议和状态管理由通用 Go 代码实现。MyGo 提供平台桥接；Android 无障碍服务作为原生资源打包。桌面端同时提供 x64 与 ARM64 构建，输入注入共用同一份实现（两种架构的 Windows INPUT 结构布局一致）。
 
 | 区域 | 关键文件 | 职责 |
 | --- | --- | --- |
 | 界面 | main_windows.go、window_proc_windows.go、window_view_windows.go、tray_windows.go、paint_windows.go、companion.go | Windows 窗口与托盘、Android 触控板和移动 UI |
-| 输入 | input_windows_amd64.go、input_android.go | 捕获、注入输入和 Android 服务桥接 |
+| 输入 | input_windows.go、input_android.go | 捕获、注入输入和 Android 服务桥接 |
 | 屏幕 | screens.go、arrangement.go、crossing.go、display_link.go、board_windows.go | 显示器发现、排列、边界通道和坐标映射 |
 | 会话 | link.go、protocol.go、transfer.go、receiver.go、discovery.go、trust.go | TLS、配对、发现、信任和重连 |
 | 共享 | sharing.go、sharing_desktop.go | 剪贴板同步和文件传输 |

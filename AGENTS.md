@@ -6,13 +6,14 @@ Go TwinDesk 是一款轻量的局域网跨设备键鼠共享工具，使用 Go �
 
 仓库为 GitHub 私有仓库 `fanqie03/go-twindesk`。当前代码版本由 mygo.json 标记为 0.5.0。
 
-仓库只维护 Windows x64 与 Android 两个目标。macOS 与 iOS 的源码和打包配置已删除（缺少实体设备与签名条件，无法验收），不要再恢复这些平台的构建入口。
+仓库维护 Windows（x64 与 ARM64）和 Android 三个目标。macOS 与 iOS 的源码和打包配置已删除（缺少实体设备与签名条件，无法验收），不要再恢复这些平台的构建入口。
 
 ## 平台与角色
 
 | 平台 | 主控能力 | 被控能力 | 备注 |
 | --- | --- | --- | --- |
 | Windows x64 | 实体键鼠，最多四台对端 | 接收键鼠 | Win32 桌面程序，支持系统托盘与登录启动 |
+| Windows ARM64 | 实体键鼠，最多四台对端 | 接收键鼠 | 同源代码，`input_windows.go` 的 INPUT 布局两种架构一致 |
 | Android ARM64 / ARMv7 | 手机和平板触控板、TV 遥控器 | 无障碍服务接收键鼠 | UI 需适配手机、平板和电视焦点导航 |
 
 Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，平板或横屏宽屏采用左右分栏，电视端使用 Leanback 启动入口和遥控器焦点导航。维护 Android 页面时要同时考虑触屏、方向键、确认键和返回键操作。
@@ -44,7 +45,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - `main_windows.go`、`window_proc_windows.go`、`window_view_windows.go`、`tray_windows.go`、`paint_windows.go`：Windows 入口、消息分发、窗口搭建和托盘界面。
 - `board_windows.go`、`layout.go`：多设备屏幕排列、方向与坐标映射。
 - `companion.go`：Android 触控板与 TV 界面。
-- `input_windows_amd64.go`、`input_android.go`、`androidinput/`：Windows 输入注入、Android 无障碍接收支持及其平台资源。
+- `input_windows.go`（x64 与 ARM64 共用）、`input_android.go`、`androidinput/`：Windows 输入注入、Android 无障碍接收支持及其平台资源。
 - `link.go`、`protocol.go`、`transfer.go`、`receiver.go`：TLS 会话、帧协议、心跳与事件传输。
 - `discovery.go`：局域网 UDP 设备发现。
 - `trust.go`：可信设备和身份材料持久化。
@@ -62,7 +63,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - 通过会话校验码完成首次配对，配对后以公钥和角色保存设备信任。
 - 心跳用于检测断线。自动重连使用指数退避，最多等待 30 秒，并且只接受已信任的原设备身份。
 - 优先复用缓冲区，避免高频事件路径分配大对象。托盘后台状态应保持低 CPU 和内存占用。不要为了常驻功能引入体积较大的通用运行时或依赖，除非有明确需求。
-- 更新流程需验证资产大小和 SHA-256，并保留失败回滚能力。更新只认 Windows x64 资产。
+- 更新流程需验证资产大小和 SHA-256，并保留失败回滚能力。更新按 `runtime.GOARCH` 只认 `TwinDesk-windows-x64.zip` 或 `TwinDesk-windows-arm64.zip`，装错架构的包会直接起不来。
 - 未验证的共享通道（剪贴板 8 MiB、PNG 1600 万像素、单文件 512 MiB）保持原有上限，改动前先确认不会被误当作已交付能力。
 
 ## 开发约定
@@ -78,7 +79,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 
 ## 构建和本地检查
 
-仓库 `go.mod` 指定 Go 1.27.3 和 MyGo beta.12 依赖。Windows x64 常用命令如下：
+仓库 `go.mod` 指定 Go 1.27.3 和 MyGo beta.12 依赖。Windows 常用命令如下（ARM64 把平台换成 `windows/arm64`）：
 
 ```powershell
 go test ./...
@@ -91,12 +92,12 @@ exe 的图标、清单和版本信息来自 `mygo.json` 的 `icon: assets/icon.p
 
 Android 需要 JDK 21、Android SDK 和 NDK，并按 `docs/build.md` 设置 `TWINDESK_RES` 与 Gradle 初始化资源。
 
-发版只靠标签：先改 `mygo.json` 的 `version`，再 `git tag vX.Y.Z && git push origin vX.Y.Z`。`Build packages` 工作流会用内置 `GITHUB_TOKEN` 创建同名 Release，附加 `TwinDesk-windows-x64.zip`、两个 APK 和合并后的 `SHA256SUMS.txt`；手动触发只产出 Actions 构建产物。
+发版只靠标签：先改 `mygo.json` 的 `version`，再 `git tag vX.Y.Z && git push origin vX.Y.Z`。`Build packages` 工作流会用内置 `GITHUB_TOKEN` 创建同名 Release，附加 `TwinDesk-windows-x64.zip`、`TwinDesk-windows-arm64.zip`、两个 APK 和合并后的 `SHA256SUMS.txt`；手动触发只产出 Actions 构建产物。
 
 站点用 Jekyll 构建，改动后本地可跑 `bundle exec jekyll build --source docs --destination _site` 验证。
 
 ## 交付状态与待验证事项
 
-仓库包含 Windows 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 与 Android 的跨屏与触控手感、Android 手机/平板/TV 的遥控体验、剪贴板与文件传输并发、长时间运行的内存占用，以及更新失败回滚。更新流程只认 `TwinDesk-windows-x64.zip`。
+仓库包含 Windows 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 与 Android 的跨屏与触控手感、Android 手机/平板/TV 的遥控体验、剪贴板与文件传输并发、长时间运行的内存占用，以及更新失败回滚。更新流程按架构只认对应的 Windows 压缩包。
 
 更完整的用户操作说明、协议限制和平台构建步骤以仓库 `README.md` 为准。

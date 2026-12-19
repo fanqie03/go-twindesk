@@ -19,9 +19,20 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows x64
+    name: Windows ${{ matrix.arch }}
     runs-on: windows-latest
     timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      # 两个架构各自独立作业：任一失败不阻塞另一个出包。
+      matrix:
+        include:
+          - platform: windows/amd64
+            arch: x64
+            dir: windows-amd64
+          - platform: windows/arm64
+            arch: arm64
+            dir: windows-arm64
     steps:
       - uses: actions/checkout@v4
 
@@ -42,14 +53,15 @@ jobs:
 
       - name: Build TwinDesk.exe
         run: |
-          mygo build -platform windows/amd64 --skip-installer -o dist
-          Copy-Item dist/windows-amd64/go-twindesk.exe dist/TwinDesk.exe -Force
+          mygo build -platform ${{ matrix.platform }} --skip-installer -o dist
+          Copy-Item dist/${{ matrix.dir }}/go-twindesk.exe dist/TwinDesk.exe -Force
 
       - name: Package and checksum
         run: |
-          Compress-Archive -LiteralPath dist/TwinDesk.exe -DestinationPath dist/TwinDesk-windows-x64.zip -Force
-          $hash = (Get-FileHash -Algorithm SHA256 dist/TwinDesk-windows-x64.zip).Hash.ToLower()
-          "$hash  TwinDesk-windows-x64.zip" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+          $zip = "TwinDesk-windows-${{ matrix.arch }}.zip"
+          Compress-Archive -LiteralPath dist/TwinDesk.exe -DestinationPath "dist/$zip" -Force
+          $hash = (Get-FileHash -Algorithm SHA256 "dist/$zip").Hash.ToLower()
+          "$hash  $zip" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
 
       - name: Verify executable is present
         run: |
@@ -58,10 +70,10 @@ jobs:
 
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-x64
+          name: windows-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            dist/TwinDesk-windows-x64.zip
+            dist/TwinDesk-windows-${{ matrix.arch }}.zip
             dist/SHA256SUMS.txt
 
   android:

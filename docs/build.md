@@ -5,7 +5,7 @@ permalink: /build.html
 
 # 构建与发布
 
-仓库只维护 Windows x64 与 Android 两个构建目标。Apple 平台（macOS、iOS）的代码与打包配置已移除：缺少实体设备与签名条件，无法完成验收。
+仓库维护 Windows（x64 与 ARM64）和 Android 三个构建目标。Apple 平台（macOS、iOS）的代码与打包配置已移除：缺少实体设备与签名条件，无法完成验收。
 
 ## Windows
 
@@ -19,6 +19,8 @@ mygo build -platform windows/amd64 --skip-installer -o dist
 Copy-Item dist/windows-amd64/go-twindesk.exe dist/TwinDesk.exe -Force
 Compress-Archive -LiteralPath dist/TwinDesk.exe -DestinationPath dist/TwinDesk-windows-x64.zip -Force
 ~~~
+
+ARM64 设备（高通骁龙等 Windows on ARM）把平台换成 `-platform windows/arm64`，产物在 `dist/windows-arm64`，压缩包叫 `TwinDesk-windows-arm64.zip`。两个架构共用同一份输入注入实现：Windows x64 与 ARM64 的 `INPUT` 结构都是 40 字节，指针同宽，不需要分别维护。
 
 必须用 `mygo build`：图标、DPI/控件清单和版本信息由它生成 `.syso` 再链接进 exe，`mygo.json` 的 `icon` 指向 `assets/icon.png`（同一张图也是 Android 启动图标）。直接用 `go build` 编译出的 exe 能运行，但资源管理器里显示默认图标。
 
@@ -40,10 +42,10 @@ mygo build -platform android/arm{% endraw %}
 
 ## GitHub Actions
 
-`Build packages` 工作流负责两个平台的打包：
+`Build packages` 工作流按架构矩阵打包（Windows x64、Windows ARM64、Android ARM64/ARMv7）：
 
 - 手动触发或推送到 `main` 时，只上传构建产物，用于自查。
-- 推送 `v*` 标签时，Windows 与 Android 作业通过后，第三个作业会把 `TwinDesk-windows-x64.zip`、两个 APK 和合并后的 `SHA256SUMS.txt` 附加到同名 Release。
+- 推送 `v*` 标签时，两个 Windows 架构作业与 Android 作业都通过后，第三个作业会把 `TwinDesk-windows-x64.zip`、`TwinDesk-windows-arm64.zip`、两个 APK 和合并后的 `SHA256SUMS.txt` 附加到同名 Release。
 
 打一个正式包只需要推标签：
 

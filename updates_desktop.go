@@ -17,6 +17,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -29,7 +30,7 @@ const repo = "fanqie03/go-twindesk"
 
 var checking atomic.Bool
 
-// 私有仓库的访问权由已登录的 GitHub CLI 管理。只从正式 Release 取 Windows x64 压缩包。
+// 私有仓库的访问权由已登录的 GitHub CLI 管理。只从正式 Release 取与当前架构匹配的 Windows 压缩包。
 func checkRelease(manual bool) {
 	if !checking.CompareAndSwap(false, true) {
 		return
@@ -66,8 +67,12 @@ func checkRelease(manual bool) {
 		}
 		return
 	}
-	// 只接受 Windows x64 压缩包；不再分发 macOS 产物。
-	const name = "TwinDesk-windows-x64.zip"
+	// 按进程架构挑包：x64 与 arm64 的包不能互装，装错会直接起不来。
+	arch := "x64"
+	if runtime.GOARCH == "arm64" {
+		arch = "arm64"
+	}
+	name := "TwinDesk-windows-" + arch + ".zip"
 	for _, asset := range release.Assets {
 		if asset.Name != name || asset.Size < 1 || asset.Size > 128<<20 || !strings.HasPrefix(asset.Digest, "sha256:") {
 			continue

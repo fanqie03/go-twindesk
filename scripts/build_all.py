@@ -68,28 +68,34 @@ def require_clean_worktree() -> str:
 
 
 def build_windows(scratch: Path, output: Path) -> None:
-    """用 mygo build 出带图标、清单和版本信息的 exe；裸 go build 不带 PE 资源。"""
-    stage = scratch / "windows"
-    run(
-        [
-            "mygo",
-            "build",
-            "-platform",
-            "windows/amd64",
-            "--skip-installer",
-            "-o",
-            str(stage),
-        ]
-    )
-    built = stage / "windows-amd64" / "go-twindesk.exe"
-    if not built.is_file():
-        raise RuntimeError(f"找不到 Windows 构建产物：{built}")
-    executable = scratch / "TwinDesk.exe"
-    shutil.copy2(built, executable)
-    target = output / "TwinDesk-windows-x64.exe"
-    shutil.copy2(executable, target)
-    with zipfile.ZipFile(output / "TwinDesk-windows-x64.zip", "w", zipfile.ZIP_DEFLATED) as archive:
-        archive.write(target, "TwinDesk-windows-x64.exe")
+    """用 mygo build 出带图标、清单和版本信息的 exe；裸 go build 不带 PE 资源。
+
+    x64 与 arm64 各出一份压缩包，与 CI 的产物命名保持一致，
+    保证更新器按进程架构（runtime.GOARCH）能找到对应资产。
+    """
+    for platform, arch in (("windows/amd64", "x64"), ("windows/arm64", "arm64")):
+        stage = scratch / f"windows-{arch}"
+        run(
+            [
+                "mygo",
+                "build",
+                "-platform",
+                platform,
+                "--skip-installer",
+                "-o",
+                str(stage),
+            ]
+        )
+        built = stage / f"windows-{arch}" / "go-twindesk.exe"
+        if not built.is_file():
+            raise RuntimeError(f"找不到 Windows {arch} 构建产物：{built}")
+        executable = scratch / f"TwinDesk-{arch}.exe"
+        shutil.copy2(built, executable)
+        with zipfile.ZipFile(
+            output / f"TwinDesk-windows-{arch}.zip", "w", zipfile.ZIP_DEFLATED
+        ) as archive:
+            # 压缩包内固定叫 TwinDesk.exe，更新器解包后直接替换同名文件。
+            archive.write(executable, "TwinDesk.exe")
 
 
 def trigger_build(repository: str, ref: str) -> int:

@@ -164,7 +164,7 @@ func linuxRune(r rune) (uint16, bool, bool) {
 func uinput() (*os.File, error) {
 	f, err := os.OpenFile("/dev/uinput", os.O_WRONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
-		return nil, fmt.Errorf("打开 /dev/uinput 失败（请安装 uinput 并授予当前用户访问权限）: %w", err)
+		return nil, fmt.Errorf("打开 /dev/uinput 失败（请启用 uinput 并配置用户权限；见 Linux 使用说明）: %w", err)
 	}
 	failed := true
 	defer func() {
@@ -201,6 +201,88 @@ func uinput() (*os.File, error) {
 func init() {
 	hasReceiver = true
 	detectTV = func(*ui.Signal[bool]) {}
+	controllerControls = linuxControllerControls
+	startDesktop = startLinuxDiscovery
+	desktopBoard = linuxDesktopBoard
+	desktopUI = true
+}
+
+// Linux 主控监听接收端已有的 UDP 公告；选择设备只填充地址，最终身份仍由 TLS 配对校验。
+func startLinuxDiscovery(p *panel) {
+	socket, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
+	if err != nil {
+		p.status.Set("局域网自动发现不可用，请检查 UDP 24808；仍可手动输入 IP")
+		return
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { cancel(); socket.Close() })
+	go func() {
+		err := discover(socket, func(list []peer) {
+			options := make([]string, len(list))
+			for i, item := range list {
+				options[i] = item.name + "   ·   " + item.ip.String()
+			}
+			mygo.RunOnMain(func() {
+				if ctx.Err() == nil {
+					p.nearby.Set(strings.Join(options, "\n"))
+				}
+			})
+		})
+		if err != nil && ctx.Err() == nil {
+			mygo.RunOnMain(func() { p.status.Set("局域网自动发现已停止，可手动输入 IP") })
+		}
+	}()
+}
+
+func linuxControllerControls(p *panel) {
+	ui.Text("自动发现的等待连接设备").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+	ui.Select(p.selectedNearby, func() []string {
+		list := p.nearby.Get()
+		if list == "" {
+			return []string{"正在搜索局域网设备…"}
+		}
+		return strings.Split(list, "\n")
+	}).Style(s.Width(s.Fill))
+	ui.Watch(p.selectedNearby.Get, func(value, _ string) {
+		if i := strings.LastIndex(value, "   ·   "); i >= 0 {
+			p.host.Set(value[i+len("   ·   "):])
+		}
+	})
+}
+
+func linuxDesktopBoard(p *panel) {
+	card := s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(24), s.Gap(20), s.Radius(18), s.Background(s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1C2731"))))
+	ui.Column().Style(card).Children(func() {
+		ui.Text("局域网设备布局").Style(s.FontSize(18), s.FontWeight(s.Bold))
+		ui.Text("主控设备                 被控设备").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(18), s.Align(s.Center)).Children(func() {
+			ui.Box().Style(s.Width(220), s.Height(150), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					ui.Text("本机屏幕").Style(s.FontSize(18), s.FontWeight(s.Bold))
+					ui.Text("Linux · 触控板主控").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				})
+			})
+			ui.Text("⟷").Style(s.FontSize(28), s.TextColor(s.Palette.Accent))
+			ui.Box().Style(s.Width(220), s.Height(150), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+					ui.Text(func() string {
+						if p.ready.Get() {
+							return p.host.Get()
+						}
+						return "等待连接"
+					}).Style(s.FontSize(18), s.FontWeight(s.Bold))
+					ui.Text("远端屏幕").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+				})
+			})
+		})
+		ui.Text(func() string {
+			if p.ready.Get() {
+				return "已连接。Linux 当前通过触控板操作远端；实体键鼠跨屏切换暂不可用。"
+			}
+			return "选择左侧发现的设备，或输入 IPv4 地址连接。设备身份仍会通过 TLS 配对校验。"
+		}).Style(s.FontSize(15), s.TextColor(s.Palette.TextMuted))
+		ui.Text("局域网自动发现 · 可信设备 · TLS 1.3").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+	})
 }
 
 func receiverControls(p *panel) {

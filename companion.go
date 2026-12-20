@@ -18,6 +18,8 @@ import (
 type panel struct {
 	host, text, status    *ui.Signal[string]
 	localAddress          *ui.Signal[string]
+	nearby                *ui.Signal[string]
+	selectedNearby        *ui.Signal[string]
 	localAddressRequested bool
 	busy, verify, ready   *ui.Signal[bool]
 	link                  *session
@@ -177,6 +179,10 @@ func (p *panel) padButtons() {
 
 var hasReceiver bool
 var detectTV func(*ui.Signal[bool])
+var controllerControls func(*panel)
+var startDesktop func(*panel)
+var desktopBoard func(*panel)
+var desktopUI bool
 
 // 手机纵向堆叠，平板和横屏采用左右布局。遥控器模式可以手动切换，
 // 避免仅按分辨率把大屏平板识别成电视。
@@ -250,35 +256,92 @@ func (p *panel) view() {
 				})
 			})
 		}, func() {
-			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
-					card := s.Of(s.Width(s.Fill), s.Padding(18), s.Gap(12), s.Radius(20), s.Background(cardSurface))
-					ui.Column().Style(card).Children(func() {
-						ui.Text("连接电脑").Style(s.FontSize(20), s.FontWeight(s.Bold))
-						ui.Text("输入电脑的局域网 IPv4 地址").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-						ui.TextInput(p.host).Placeholder("例如 192.168.1.20").OnSubmit(p.connect).Style(s.Width(s.Fill), s.Height(52))
-						ui.PrimaryButton(func() string {
-							if remote.Get() {
-								return "连接并使用遥控器"
+			ui.Show(func() bool { return desktopUI }, func() {
+				// Linux 桌面用与 Windows 相同的“左侧连接控制、右侧屏幕区”信息层级；
+				// Win32 画布不能跨平台复用，因此右侧由 MyGo 原生控件呈现桌面排列状态。
+				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(18)).Children(func() {
+					ui.ScrollView().Style(s.Width(430), s.Height(s.Fill)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+							card := s.Of(s.Width(s.Fill), s.Padding(18), s.Gap(12), s.Radius(16), s.Background(cardSurface))
+							ui.Column().Style(card).Children(func() {
+								ui.Text("连接设备").Style(s.FontSize(20), s.FontWeight(s.Bold))
+								if controllerControls != nil {
+									controllerControls(p)
+								}
+								ui.Text("对端 IPv4").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+								ui.TextInput(p.host).Placeholder("例如 192.168.1.20").OnSubmit(p.connect).Style(s.Width(s.Fill), s.Height(42))
+								ui.PrimaryButton("连接电脑").Style(s.Width(s.Fill), s.Height(42)).OnClick(p.connect)
+							})
+							if hasReceiver {
+								ui.Column().Style(card).Children(func() { ui.Text("本机 IPv4").Style(s.FontSize(20), s.FontWeight(s.Bold)); receiverControls(p) })
 							}
-							return "连接并使用触控板"
-						}).Style(s.Height(52), s.Width(s.Fill)).OnClick(p.connect)
-					})
-					if hasReceiver {
-						ui.Column().Style(card).Children(func() {
-							ui.Text("本机作为被控设备").Style(s.FontSize(20), s.FontWeight(s.Bold))
-							receiverControls(p)
+							ui.Column().Style(card).Children(func() {
+								ui.Text("连接状态").Style(s.FontSize(18), s.FontWeight(s.Bold))
+								ui.Text(p.status.Get).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+								ui.Show(p.verify.Get, func() {
+									ui.PrimaryButton("校验码一致，连接并记住设备").Style(s.Width(s.Fill), s.Height(42)).OnClick(func() {
+										if p.link != nil && p.verify.Get() {
+											p.verify.Set(false)
+											p.link.confirm <- struct{}{}
+										}
+									})
+								})
+								ui.Show(p.busy.Get, func() { ui.Button("断开连接").Style(s.Width(s.Fill), s.Height(40)).OnClick(p.disconnect) })
+							})
+							ui.Column().Style(card).Children(func() {
+								ui.Text("可信设备").Style(s.FontSize(18), s.FontWeight(s.Bold))
+								ui.Text("清除记录后，之后连接需要重新核对校验码。").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+								ui.Button("清除全部可信设备").Style(s.Width(s.Fill), s.Height(40), s.TextColor(s.Palette.Danger)).OnClick(func() {
+									if err := forgetAll(); err != nil {
+										p.status.Set("清除信任失败")
+									} else {
+										p.status.Set("已清除信任")
+									}
+								})
+							})
 						})
-					}
-					ui.Column().Style(card).Children(func() {
-						ui.Text("可信设备").Style(s.FontSize(17), s.FontWeight(s.Bold))
-						ui.Text("清除记录后，之后连接需要重新核对校验码。").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-						ui.Button("清除全部可信设备").Style(s.Height(48), s.Width(s.Fill), s.TextColor(s.Palette.Danger)).OnClick(func() {
-							if err := forgetAll(); err != nil {
-								p.status.Set("清除信任失败")
-								return
+					})
+					ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Gap(12)).Children(func() {
+						ui.Text("屏幕排列").Style(s.FontSize(20), s.FontWeight(s.Bold))
+						if desktopBoard != nil {
+							desktopBoard(p)
+						}
+					})
+				})
+			}, func() {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Gap(14)).Children(func() {
+						card := s.Of(s.Width(s.Fill), s.Padding(18), s.Gap(12), s.Radius(20), s.Background(cardSurface))
+						ui.Column().Style(card).Children(func() {
+							ui.Text("连接电脑").Style(s.FontSize(20), s.FontWeight(s.Bold))
+							if controllerControls != nil {
+								controllerControls(p)
 							}
-							p.status.Set("已清除信任")
+							ui.Text("输入电脑的局域网 IPv4 地址").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+							ui.TextInput(p.host).Placeholder("例如 192.168.1.20").OnSubmit(p.connect).Style(s.Width(s.Fill), s.Height(52))
+							ui.PrimaryButton(func() string {
+								if remote.Get() {
+									return "连接并使用遥控器"
+								}
+								return "连接并使用触控板"
+							}).Style(s.Height(52), s.Width(s.Fill)).OnClick(p.connect)
+						})
+						if hasReceiver {
+							ui.Column().Style(card).Children(func() {
+								ui.Text("本机作为被控设备").Style(s.FontSize(20), s.FontWeight(s.Bold))
+								receiverControls(p)
+							})
+						}
+						ui.Column().Style(card).Children(func() {
+							ui.Text("可信设备").Style(s.FontSize(17), s.FontWeight(s.Bold))
+							ui.Text("清除记录后，之后连接需要重新核对校验码。").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+							ui.Button("清除全部可信设备").Style(s.Height(48), s.Width(s.Fill), s.TextColor(s.Palette.Danger)).OnClick(func() {
+								if err := forgetAll(); err != nil {
+									p.status.Set("清除信任失败")
+									return
+								}
+								p.status.Set("已清除信任")
+							})
 						})
 					})
 				})
@@ -298,13 +361,20 @@ func (p *panel) remotePad() {
 	ui.PrimaryButton("单击").Style(s.Height(60), s.Width(s.Fill)).OnClick(func() { p.click(2) }).AutoFocus()
 }
 func main() {
-	p := &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), localAddress: ui.NewSignal(""), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false)}
+	p := &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), localAddress: ui.NewSignal(""), nearby: ui.NewSignal(""), selectedNearby: ui.NewSignal(""), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false)}
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { p.disconnect() })
 	mygo.App.WhenReady(func() {
+		if startDesktop != nil {
+			startDesktop(p)
+		}
 		if checkDesktopRelease != nil {
 			go checkDesktopRelease(false)
 		}
-		mygo.NewWindow(mygo.WindowOptions{Title: "Go TwinDesk", Width: 420, Height: 620, Content: ui.View(p.view)})
+		width, height := 420, 620
+		if desktopUI {
+			width, height = 1120, 760
+		}
+		mygo.NewWindow(mygo.WindowOptions{Title: "Go TwinDesk", Width: width, Height: height, Content: ui.View(p.view)})
 	})
 	if err := mygo.App.Run(); err != nil {
 		log.Fatal(err)

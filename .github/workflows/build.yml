@@ -99,8 +99,9 @@ jobs:
           mkdir -p dist
           CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.arch }} go build -trimpath -ldflags="-s -w" -o dist/TwinDesk .
           chmod 0755 dist/TwinDesk
+          install -m 0755 scripts/setup-linux-uinput.sh dist/setup-linux-uinput.sh
           cd dist
-          tar -czf TwinDesk-linux-${{ matrix.arch }}.tar.gz TwinDesk
+          tar -czf TwinDesk-linux-${{ matrix.arch }}.tar.gz TwinDesk setup-linux-uinput.sh
           sha256sum TwinDesk-linux-${{ matrix.arch }}.tar.gz > SHA256SUMS.txt
 
       - uses: actions/upload-artifact@v4

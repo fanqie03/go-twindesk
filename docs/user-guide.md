@@ -30,7 +30,13 @@ Windows 主控最多同时连接四台设备。连接时选择空闲位置；已
 
 Linux amd64 与 arm64 版本使用 MyGo 桌面窗口。可输入对端 IPv4 地址，用触控板控制已配对设备；也可选择「作为被控设备等待连接」，接收端通过 /dev/uinput 注入键鼠，因此 X11 与 Wayland 会话都可使用。
 
-接收端需要内核启用 uinput 模块，并允许当前用户读写 /dev/uinput。应用在缺少权限时会显示错误。Linux 暂不捕获本机实体键鼠，也不支持屏幕排列和跨屏边缘切换；字符输入使用 US 键位映射，非 ASCII 字符暂不支持。
+接收端需要内核启用 uinput 模块。Linux 压缩包附带 setup-linux-uinput.sh，Debian/Kali/Ubuntu 可用以下命令配置一次权限：
+
+~~~bash
+sudo ./setup-linux-uinput.sh "$USER"
+~~~
+
+脚本只给 /dev/uinput 写权限，不给程序读取 /dev/input 实体键盘的权限。注销并重新登录后生效；之后 TwinDesk 可直接从桌面菜单或终端启动，不需要 sudo。Linux 暂不捕获本机实体键鼠，也不支持屏幕排列和跨屏边缘切换；字符输入使用 US 键位映射，非 ASCII 字符暂不支持。
 
 ## Android 手机、平板与 TV
 

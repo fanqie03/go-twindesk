@@ -14,7 +14,7 @@ Go TwinDesk 是一款轻量的局域网跨设备键鼠共享工具，使用 Go �
 | --- | --- | --- | --- |
 | Windows x64 | 实体键鼠，最多四台对端 | 接收键鼠 | Win32 桌面程序，支持系统托盘与登录启动 |
 | Windows ARM64 | 实体键鼠，最多四台对端 | 接收键鼠 | 同源代码，`input_windows.go` 的 INPUT 布局两种架构一致 |
-| Linux amd64 / arm64 | 触控板主控 | uinput 接收键鼠 | X11 与 Wayland 均可作为接收端；依赖 /dev/uinput 权限 |
+| Linux amd64 / arm64 | 触控板主控 | uinput 接收键鼠 | X11 与 Wayland 均可作为接收端；首次运行 setup-linux-uinput.sh 配置专用组 |
 | Android ARM64 / ARMv7 | 手机和平板触控板、TV 遥控器 | 无障碍服务接收键鼠 | UI 需适配手机、平板和电视焦点导航 |
 
 Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，平板或横屏宽屏采用左右分栏，电视端使用 Leanback 启动入口和遥控器焦点导航。维护 Android 页面时要同时考虑触屏、方向键、确认键和返回键操作。
@@ -47,14 +47,15 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - `board_windows.go`、`layout.go`：多设备屏幕排列、方向与坐标映射。
 - `companion.go`：Android 触控板与 TV 界面。
 - `input_windows.go`（x64 与 ARM64 共用）、`input_android.go`、`androidinput/`：Windows 输入注入、Android 无障碍接收支持及其平台资源。
-- input_linux.go：Linux uinput 接收端和 Linux 桌面触控板入口；不依赖 X11/Wayland 合成器输入 API。
+- input_linux.go：Linux uinput 接收端、自动发现和 Windows 面板结构对应的 MyGo 桌面界面。
+- scripts/setup-linux-uinput.sh：一次配置 uinput 内核模块和专用 uinput 用户组；不授权读取 /dev/input。
 - `link.go`、`protocol.go`、`transfer.go`、`receiver.go`：TLS 会话、帧协议、心跳与事件传输。
 - `discovery.go`：局域网 UDP 设备发现。
 - `trust.go`：可信设备和身份材料持久化。
 - `sharing.go`、`sharing_desktop.go`：桌面端剪贴板同步与文件传输，含面板按钮状态同步。
 - `updates_desktop.go`：桌面端 GitHub Release 检查和更新。
 - `mygo.json`：应用版本、标识符、打包图标（`assets/icon.png`，同时是 Windows exe 图标与 Android 启动图标）和 Android TV 横幅配置。
-- `.github/workflows/build.yml`：Windows 与 Android 打包流程，推送 `v*` 标签时创建 Release 并附加安装包与 `SHA256SUMS.txt`。
+- `.github/workflows/build.yml`：Windows、Linux 与 Android 打包流程，推送 `v*` 标签时创建 Release 并附加安装包与 `SHA256SUMS.txt`。
 - `.github/workflows/pages.yml`：用 Jekyll 构建 `docs/`，并校验各页 `.html` 与站内链接。
 - `scripts/build_all.py`：本机 Windows 构建 + GitHub Android 产物汇总。
 - `docs/`：Jekyll 站点，`_config.yml` 定义布局与 `permalink`，各页 Markdown 顶部带 `permalink` 前置数据。`assets/`：项目品牌图形。
@@ -101,6 +102,6 @@ Android 需要 JDK 21、Android SDK 和 NDK，并按 `docs/build.md` 设置 `TWI
 ## 交付状态与待验证事项
 
 仓库包含 Windows、Linux 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 跨屏与触控手感、Linux X11/Wayland 输入注入、Android 手机/平板/TV 遥控、剪贴板与文件传输并发、长时间运行的内存占用，以及更新失败回滚。更新流程按架构只认对应的 Windows 压缩包。
-Linux amd64/arm64 桌面端使用 MyGo 窗口，接收输入通过 uinput 注入，要求系统启用 uinput 且运行用户有 /dev/uinput 读写权限。当前不提供 Linux 实体键鼠全局捕获、屏幕排列和跨屏边缘切换；文本输入仅有 US 键位映射，不支持非 ASCII 字符。X11 与 Wayland 接收功能仍需分别进行实体设备验收。
+Linux amd64/arm64 桌面端用 MyGo 重建 Windows 面板的信息结构。接收输入通过 uinput 注入，首次运行 setup-linux-uinput.sh 将当前用户加入专用 uinput 组；不开放实体键盘读取。当前不提供 Linux 实体键鼠全局捕获和跨屏边缘切换；文本输入仅有 US 键位映射，不支持非 ASCII 字符。X11 与 Wayland 接收功能仍需分别进行实体设备验收。
 
 更完整的用户操作说明、协议限制和平台构建步骤以仓库 `README.md` 为准。

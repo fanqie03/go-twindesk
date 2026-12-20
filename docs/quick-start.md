@@ -16,7 +16,7 @@ TwinDesk 让局域网设备共享键鼠。Windows 桌面端可用实体键鼠跨
 安装包从仓库 Release 的 `latest` 下载，文件名固定，可直接引用：
 
 - Windows：`TwinDesk-windows-x64.zip`（Intel/AMD 电脑）或 `TwinDesk-windows-arm64.zip`（骁龙等 ARM 电脑），解压后运行 `TwinDesk.exe`，无需安装。拿不准时在「设置 → 系统 → 系统信息」里看「系统类型」。
-- Linux：TwinDesk-linux-amd64.tar.gz 或 TwinDesk-linux-arm64.tar.gz，解压后运行 TwinDesk。作为接收端前需启用 uinput 并授予当前用户 /dev/uinput 访问权限。
+- Linux：TwinDesk-linux-amd64.tar.gz 或 TwinDesk-linux-arm64.tar.gz，解压后运行 TwinDesk。接收端首次使用需运行包内的 sudo ./setup-linux-uinput.sh "$USER"，然后注销并重新登录。
 - Android：`TwinDesk-android-arm64.apk`（多数手机、平板和 TV）或 `TwinDesk-android-armv7.apk`（仅支持 32 位 ARM 的老设备）。
 
 每个 Release 附带 `SHA256SUMS.txt`，安装前建议先校验。
@@ -34,7 +34,7 @@ TwinDesk 让局域网设备共享键鼠。Windows 桌面端可用实体键鼠跨
 
 - Android 接收端需要在系统无障碍设置中启用 TwinDesk 服务。
 - Windows 首次连接需要在防火墙提示中允许专用网络访问。
-- Linux 接收端需要 /dev/uinput 权限；X11 和 Wayland 均通过 uinput 接收远程输入。Linux 当前没有实体键鼠跨屏控制。
+- Linux 接收端需要 /dev/uinput 权限；安装方式见[用户指南](user-guide.html)。X11 和 Wayland 均通过 uinput 接收远程输入。Linux 当前没有实体键鼠跨屏控制。
 - Windows 权限隔离可能阻止控制以管理员身份运行的窗口或安全桌面。
 
 进阶平台操作见[用户指南](user-guide.html)。

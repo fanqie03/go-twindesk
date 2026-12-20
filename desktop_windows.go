@@ -197,28 +197,33 @@ func windowsDesktopBoard(p *panel) {
 	card := s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(24), s.Gap(16), s.Radius(18), s.Background(s.Palette.Surface))
 	ui.Column().Style(card).Children(func() {
 		ui.Text("本机显示器与对端位置").Style(s.FontSize(18), s.FontWeight(s.Bold))
-		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(18), s.Align(s.Center)).Children(func() {
-			ui.Box().Style(s.Width(240), s.Height(170), s.Radius(12), s.Background(s.Palette.Background)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-					ui.Text("本机屏幕").Style(s.FontSize(18), s.FontWeight(s.Bold))
-					ui.Text(addresses()).Style(s.FontSize(12), s.TextColor(s.Palette.TextMuted))
-				})
-			})
-			ui.Text("⟷").Style(s.FontSize(26), s.TextColor(s.Palette.Accent))
-			ui.Box().Style(s.Width(240), s.Height(170), s.Radius(12), s.Background(s.Palette.Background)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-					ui.Text(func() string {
-						if peer := peersByEdge[direction]; peer != nil {
-							return peer.host
-						}
-						return "等待连接"
-					}).Style(s.FontSize(18), s.FontWeight(s.Bold))
-					ui.Text("当前所选位置").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-				})
-			})
+		var canvas ui.Element
+		canvas = ui.Box().Style(s.Width(s.Fill), s.Height(350), s.Radius(14), s.Background(s.Palette.Background)).Draw(func(paint *ui.Painter, box ui.Rect) {
+			paintWindowsArrangement(paint, box)
+		}).OnPointer(func(ev ui.PointerEvent) {
+			pos := point{int32(ev.X), int32(ev.Y)}
+			switch ev.Kind {
+			case ui.PointerPress:
+				if ev.Button == 0 {
+					beginMyGoBoardDrag(pos)
+				}
+			case ui.PointerMove:
+				if dragging.valid() {
+					dragMyGoBoardTo(pos)
+					canvas.Repaint()
+				}
+			case ui.PointerRelease, ui.PointerCancel:
+				if dragging.valid() {
+					if ev.Kind == ui.PointerRelease && preview != nil {
+						commitBoard(preview)
+					}
+					dragging, preview = -1, nil
+					canvas.Repaint()
+				}
+			}
 		})
 		ui.Text(p.connected.Get).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-		ui.Text(fmt.Sprintf("当前设备位置：%s。使用方向按钮把所选对端移到对应屏幕边。", edgeNames[direction])).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		ui.Text(fmt.Sprintf("当前设备位置：%s。拖动对端屏幕可调整排列；方向按钮也可直接定位。", edgeNames[direction])).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 		ui.Row().Style(s.Gap(8), s.Align(s.Center)).Children(func() {
 			for _, choice := range []struct {
 				label string
@@ -235,4 +240,88 @@ func windowsDesktopBoard(p *panel) {
 			}
 		})
 	})
+}
+
+// MyGo 画布以 DIP 绘制完整显示器拓扑；拖动只更新 route 预览，松开后复用原有校验和持久化。
+func paintWindowsArrangement(p *ui.Painter, box ui.Rect) {
+	local := windowsScreens()
+	all := append(screens(nil), local...)
+	for i := range peersByEdge {
+		if r := routeFor(edge(i)); r != nil {
+			all = r.appendTo(all)
+		}
+	}
+	if current != nil && current.host == "" && len(local) > 0 {
+		remote := screens{{ID: 0xfffffff0, W: local[0].W, H: local[0].H, Scale: local[0].Scale}}
+		off, _ := snap(local, remote, nil, centered(local, remote, direction))
+		all = newRoute(&local, &remote, off, false).appendTo(all)
+	}
+	if len(all) == 0 {
+		return
+	}
+	boardView = fit(all, int32(box.W), int32(box.H), 30)
+	if dragging.valid() {
+		boardView.origin = boardView.origin.add(boardPan)
+	}
+	drawn := append(screens(nil), local...)
+	for i := range peersByEdge {
+		if r := routeFor(edge(i)); r != nil {
+			if edge(i) == dragging && preview != nil {
+				drawn = preview.appendTo(drawn)
+			} else {
+				drawn = r.appendTo(drawn)
+			}
+		}
+	}
+	if current != nil && current.host == "" && len(local) > 0 {
+		remote := screens{{ID: 0xfffffff0, W: local[0].W, H: local[0].H, Scale: local[0].Scale}}
+		off, _ := snap(local, remote, nil, centered(local, remote, direction))
+		drawn = newRoute(&local, &remote, off, false).appendTo(drawn)
+	}
+	for i, m := range drawn {
+		a := boardView.project(m.origin())
+		b := boardView.project(point{m.X + m.W, m.Y + m.H})
+		r := ui.Rect{X: box.X + float32(a.x), Y: box.Y + float32(a.y), W: max(28, float32(b.x-a.x)), H: max(24, float32(b.y-a.y))}
+		color := s.Palette.Surface
+		if i < len(local) {
+			color = s.Palette.Accent.Alpha(0.24)
+		}
+		p.Fill(r, color, 8)
+		p.Border(r, s.Palette.Border, 1, 8)
+		label := "本机显示器"
+		if i >= len(local) {
+			label = "对端显示器"
+		}
+		text := p.ShapeText(label, s.FontSize(13), r.W-12)
+		p.Text(text, r.X+(r.W-text.Width)/2, r.Y+(r.H-text.Height)/2, s.Palette.Text)
+	}
+}
+
+func beginMyGoBoardDrag(pos point) {
+	if current != nil || controlling.Load() {
+		return
+	}
+	for i := range peersByEdge {
+		d := edge(i)
+		r := routeFor(d)
+		if r == nil || offline(d) {
+			continue
+		}
+		world := boardView.delta(pos.sub(boardView.origin))
+		if _, ok := (*r.remote).at(world.sub(r.offset)); ok {
+			direction, dragging, dragOrigin, preview = d, d, pos, r
+			boardPan = point{}
+			update("已选中  ·  "+peersByEdge[d].host, false)
+			return
+		}
+	}
+}
+
+func dragMyGoBoardTo(pos point) {
+	r := routeFor(dragging)
+	if r == nil {
+		return
+	}
+	want := r.offset.add(boardView.delta(pos.sub(dragOrigin)))
+	preview = r.shifted(want, occupiedExcept(dragging))
 }

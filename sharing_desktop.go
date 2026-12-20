@@ -96,6 +96,15 @@ func receiveClip(peer *session, kind int32, data []byte) {
 // 面板按钮和托盘菜单操作同一份 clipEnabled 状态。按钮文字必须跟着状态走，
 // 否则托盘里切换后在面板上看不出当前是否在发送剪贴板。
 func syncShareButtons() {
+	if mainPanel != nil {
+		mainPanel.clipOn.Set(clipEnabled.Load())
+		if clipEnabled.Load() {
+			mainPanel.clipLabel.Set("● 剪贴板同步：已开启")
+		} else {
+			mainPanel.clipLabel.Set("○ 剪贴板同步：已关闭")
+		}
+		mainPanel.fileReady.Set(selectedPeer() != nil)
+	}
 	if clipButton == 0 {
 		return
 	}

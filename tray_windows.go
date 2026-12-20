@@ -76,8 +76,13 @@ func initTray() {
 
 func showPanel() {
 	hidden = false
-	user.NewProc("ShowWindow").Call(window, 9) // SW_RESTORE
-	user.NewProc("SetForegroundWindow").Call(window)
+	if mainPanelWindow != nil {
+		mainPanelWindow.Show()
+		mainPanelWindow.Focus()
+	} else {
+		user.NewProc("ShowWindow").Call(window, 9) // SW_RESTORE
+		user.NewProc("SetForegroundWindow").Call(window)
+	}
 	syncDiscovery()
 }
 
@@ -86,7 +91,11 @@ func hidePanel() {
 		return
 	}
 	hidden = true
-	user.NewProc("ShowWindow").Call(window, 0)
+	if mainPanelWindow != nil {
+		mainPanelWindow.Hide()
+	} else {
+		user.NewProc("ShowWindow").Call(window, 0)
+	}
 	syncDiscovery()
 	// 只在进入后台时主动归还空闲堆页，不在输入热路径定时触发 GC。
 	debug.FreeOSMemory()

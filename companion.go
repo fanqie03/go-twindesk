@@ -1,4 +1,4 @@
-//go:build android || linux
+//go:build android || linux || windows
 
 package main
 
@@ -20,8 +20,14 @@ type panel struct {
 	localAddress          *ui.Signal[string]
 	nearby                *ui.Signal[string]
 	selectedNearby        *ui.Signal[string]
+	position              *ui.Signal[string]
+	connected             *ui.Signal[string]
+	clipLabel             *ui.Signal[string]
+	clipOn                *ui.Signal[bool]
+	fileReady             *ui.Signal[bool]
 	localAddressRequested bool
 	busy, verify, ready   *ui.Signal[bool]
+	sessionActive         *ui.Signal[bool]
 	link                  *session
 	queue                 chan<- event
 }
@@ -39,7 +45,11 @@ func (p *panel) startConfigured(addr string, handler func(context.Context, <-cha
 	if configure != nil {
 		configure(link)
 	}
-	p.busy.Set(true)
+	if desktopUI {
+		p.sessionActive.Set(true)
+	} else {
+		p.busy.Set(true)
+	}
 	p.status.Set("正在连接…")
 	link.report = func(msg string, ask bool) {
 		mygo.RunOnMain(func() {
@@ -69,6 +79,7 @@ func (p *panel) startConfigured(addr string, handler func(context.Context, <-cha
 			p.link = nil
 			p.ready.Set(false)
 			p.verify.Set(false)
+			p.sessionActive.Set(false)
 			p.busy.Set(false)
 			p.text.Set("")
 			p.status.Set(msg)
@@ -76,8 +87,22 @@ func (p *panel) startConfigured(addr string, handler func(context.Context, <-cha
 	}()
 }
 func (p *panel) disconnect() {
+	if desktopDisconnect != nil {
+		desktopDisconnect(p)
+		return
+	}
 	if p.link != nil {
 		p.link.cancel()
+	}
+}
+func (p *panel) confirm() {
+	if desktopConfirm != nil {
+		desktopConfirm(p)
+		return
+	}
+	if p.link != nil && p.verify.Get() {
+		p.verify.Set(false)
+		p.link.confirm <- struct{}{}
 	}
 }
 func (p *panel) connect() {
@@ -85,6 +110,10 @@ func (p *panel) connect() {
 	ip := net.ParseIP(addr)
 	if ip.To4() == nil || ip.IsUnspecified() {
 		p.status.Set("请输入电脑的 IPv4 地址")
+		return
+	}
+	if desktopConnect != nil {
+		desktopConnect(p, addr)
 		return
 	}
 	p.start(addr, func(ctx context.Context, in <-chan event, out chan<- event) error {
@@ -183,6 +212,16 @@ var controllerControls func(*panel)
 var startDesktop func(*panel)
 var desktopBoard func(*panel)
 var desktopUI bool
+var desktopPosition bool
+var desktopConnect func(*panel, string)
+var desktopDisconnect func(*panel)
+var desktopConfirm func(*panel)
+var desktopShare func(*panel)
+var desktopSendFile func(*panel)
+var desktopPositionChanged func(*panel, string)
+var desktopWindowReady func(*panel)
+var desktopWindowClose func(*mygo.CloseEvent)
+var desktopQuit func()
 
 // 手机纵向堆叠，平板和横屏采用左右布局。遥控器模式可以手动切换，
 // 避免仅按分辨率把大屏平板识别成电视。
@@ -268,9 +307,23 @@ func (p *panel) view() {
 								if controllerControls != nil {
 									controllerControls(p)
 								}
+								ui.Show(func() bool { return desktopPosition }, func() {
+									ui.Select(p.position, []string{"右侧", "左侧", "下方", "上方"}).Label("设备位置").Style(s.Width(s.Fill))
+									ui.Watch(p.position.Get, func(value, _ string) {
+										if desktopPositionChanged != nil {
+											desktopPositionChanged(p, value)
+										}
+									})
+								})
 								ui.Text("对端 IPv4").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 								ui.TextInput(p.host).Placeholder("例如 192.168.1.20").OnSubmit(p.connect).Style(s.Width(s.Fill), s.Height(42))
 								ui.PrimaryButton("连接电脑").Style(s.Width(s.Fill), s.Height(42)).OnClick(p.connect)
+								if desktopShare != nil {
+									ui.Button(p.clipLabel.Get).Style(s.Width(s.Fill), s.Height(40)).OnClick(func() { desktopShare(p) })
+								}
+								if desktopSendFile != nil {
+									ui.Button("发送文件…").Style(s.Width(s.Fill), s.Height(40)).Disabled(func() bool { return !p.fileReady.Get() }).OnClick(func() { desktopSendFile(p) })
+								}
 							})
 							if hasReceiver {
 								ui.Column().Style(card).Children(func() { ui.Text("本机 IPv4").Style(s.FontSize(20), s.FontWeight(s.Bold)); receiverControls(p) })
@@ -280,12 +333,10 @@ func (p *panel) view() {
 								ui.Text(p.status.Get).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 								ui.Show(p.verify.Get, func() {
 									ui.PrimaryButton("校验码一致，连接并记住设备").Style(s.Width(s.Fill), s.Height(42)).OnClick(func() {
-										if p.link != nil && p.verify.Get() {
-											p.verify.Set(false)
-											p.link.confirm <- struct{}{}
-										}
+										p.confirm()
 									})
 								})
+								ui.Show(p.sessionActive.Get, func() { ui.Button("断开连接").Style(s.Width(s.Fill), s.Height(40)).OnClick(p.disconnect) })
 								ui.Show(p.busy.Get, func() { ui.Button("断开连接").Style(s.Width(s.Fill), s.Height(40)).OnClick(p.disconnect) })
 							})
 							ui.Column().Style(card).Children(func() {
@@ -360,8 +411,12 @@ func (p *panel) remotePad() {
 	ui.Shortcut(0, ui.KeyEscape, p.disconnect)
 	ui.PrimaryButton("单击").Style(s.Height(60), s.Width(s.Fill)).OnClick(func() { p.click(2) }).AutoFocus()
 }
-func main() {
-	p := &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), localAddress: ui.NewSignal(""), nearby: ui.NewSignal(""), selectedNearby: ui.NewSignal(""), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false)}
+func newPanel() *panel {
+	return &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), localAddress: ui.NewSignal(""), nearby: ui.NewSignal(""), selectedNearby: ui.NewSignal(""), position: ui.NewSignal("右侧"), connected: ui.NewSignal("暂无连接"), clipLabel: ui.NewSignal("○ 剪贴板同步：已关闭"), clipOn: ui.NewSignal(false), fileReady: ui.NewSignal(false), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false), sessionActive: ui.NewSignal(false)}
+}
+
+func runMobile() {
+	p := newPanel()
 	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { p.disconnect() })
 	mygo.App.WhenReady(func() {
 		if startDesktop != nil {

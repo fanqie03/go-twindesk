@@ -5,7 +5,6 @@ import (
 	"fmt"
 	"log"
 	"net"
-	"runtime/debug"
 	"strings"
 	"syscall"
 	"time"
@@ -95,6 +94,17 @@ func wide(s string) *uint16 {
 }
 
 func update(message string, verify bool) {
+	if mainPanelWindow != nil {
+		updateDesktopPanel(message, verify)
+		if tray != nil {
+			tray.SetToolTip("TwinDesk · " + message)
+			disconnectItem.SetEnabled(current != nil || hasPeers())
+		}
+		if verify && hidden {
+			showPanel()
+		}
+		return
+	}
 	refreshBoard()
 	setText.Call(status, uintptr(unsafe.Pointer(wide(message))))
 	var busy, ask uintptr
@@ -249,13 +259,4 @@ func start(addr string) {
 			syncDiscovery()
 		})
 	}()
-}
-
-func main() {
-	// 约束 Go 堆增长，Windows 系统控件和 DLL 的内存由系统管理。
-	debug.SetMemoryLimit(16 << 20)
-	mygo.App.WhenReady(view)
-	if err := mygo.App.Run(); err != nil {
-		log.Fatal(err)
-	}
 }

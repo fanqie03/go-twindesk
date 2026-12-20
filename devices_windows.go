@@ -44,6 +44,9 @@ func showDevices(list []peer, hint string) {
 
 // 先同步关闭旧套接字，再允许新一轮发现。旧回调通过套接字身份检查丢弃。
 func syncDiscovery() {
+	if mainPanelWindow != nil {
+		return
+	} // 共享 MyGo 面板由 desktop_windows.go 管理发现列表。
 	if current != nil || hidden || closing {
 		if scanner != nil {
 			scanner.Close()

@@ -36,6 +36,7 @@ func initTray() {
 	}
 	disconnectItem = &mygo.MenuItem{Label: "断开全部连接", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) { disconnect() }}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
+		{Label: "设置…", Click: func(*mygo.MenuItem, *mygo.Window) { openSettings() }},
 		{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { checkUpdates() }},
 		{Label: "同步剪贴板 · 所选设备", Type: mygo.MenuItemCheckbox, Click: func(item *mygo.MenuItem, _ *mygo.Window) { item.SetChecked(toggleClipboard(selectedPeer)) }},
 		{Label: "发送文件到所选设备…", Click: func(*mygo.MenuItem, *mygo.Window) { chooseFile(selectedPeer()) }},

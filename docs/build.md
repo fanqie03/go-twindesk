@@ -34,12 +34,14 @@ Linux 桌面版使用 MyGo 原生窗口，MyGo 后端支持 amd64 与 arm64。�
 ~~~bash
 {% raw %}
 go install github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)
-mygo build -platform linux/amd64 --skip-installer -o dist
+MYGO_UPDATER_PRIVATE_KEY=$(cat mygo-update.key) mygo build -platform linux/amd64 --skip-installer -o dist
 # ARM64 主机使用 linux/arm64
 {% endraw %}
 ~~~
 
-Linux 版可以通过触控板连接其他 TwinDesk 设备，也可以作为接收端。X11 优先动态加载 libXtst.so.6。Wayland 或 XTest 不可用时使用 uinput，可由 pkexec 执行内嵌的 setup-linux-uinput.sh 配置权限，也可手动运行包内脚本。内核加载 uinput，建立独立 uinput 组并授权该组写 /dev/uinput。不授予读取 /dev/input 的权限。若当前会话未能通过 setfacl 取得权限，需注销并重新登录。Linux 被控端支持从入口边缘返回 Windows，主控端仅支持触控板。文本输入使用 US 键位映射，非 ASCII 字符暂不支持。
+产物在 `dist/linux-<架构>`：`go-twindesk` 可执行文件、`.desktop` 与图标、`install.sh`、`go-twindesk-<版本>-linux-<架构>.tar.gz`、`.deb`、`.rpm`、`PKGBUILD`、签名清单 `update-linux-<架构>.json`。带签名私钥构建时清单才有签名；发行版通过 `install.sh` 装进 `~/.local/share` 的版本可以自更新，`deb`/`rpm` 装的版本由包管理器升级。
+
+Linux 版可以通过触控板连接其他 TwinDesk 设备，也可以作为接收端。X11 优先动态加载 libXtst.so.6。Wayland 或 XTest 不可用时使用 uinput，可由 pkexec 执行内嵌的 setup-linux-uinput.sh 配置权限；pkexec 不可用时会提示把内嵌脚本写到临时文件后的手动命令。内核加载 uinput，建立独立 uinput 组并授权该组写 /dev/uinput。不授予读取 /dev/input 的权限。若当前会话未能通过 setfacl 取得权限，需注销并重新登录。Linux 被控端支持从入口边缘返回 Windows，主控端仅支持触控板。文本输入使用 US 键位映射，非 ASCII 字符暂不支持。
 
 ## Android
 
@@ -62,7 +64,7 @@ mygo build -platform android/arm{% endraw %}
 `Build packages` 工作流按架构矩阵打包（Windows x64/ARM64、Linux amd64/arm64、Android ARM64/ARMv7）：
 
 - 手动触发或推送到 `main` 时，只上传构建产物，用于自查。
-- 推送 `v*` 标签时，Windows 作业用 `mygo build -upload` 构建并签名两个架构，把归档、清单、增量包和 `SHA256SUMS` 传到该标签的**草稿 Release**；Linux 与 Android 作业随后把 zip、tar.gz 与两个 APK 附到同一个草稿上。
+- 推送 `v*` 标签时，Windows 与 Linux 作业都用 `mygo build -upload` 构建并签名各自架构，把归档、`install.sh`、清单、增量包和 `SHA256SUMS` 传到该标签的**草稿 Release**；Android 作业随后把两个 APK 附到同一个草稿上。
 
 打一个正式包只需要推标签，标签必须与 `mygo.json` 的 `version` 一致：
 

@@ -247,10 +247,14 @@ func (p *panel) view() {
 			// 品牌图形与 Windows 面板、托盘图标同一套形状（brand.go），
 			// 用透明底位图贴到当前底色上，深浅色主题都不会带出方框。
 			ui.Image(ui.NewBitmap(brandImage(96))).Label("TwinDesk").Style(s.Width(32), s.Height(32))
-			ui.Column().Style(s.Gap(2)).Children(func() {
+			ui.Column().Style(s.Gap(2), s.Grow(1)).Children(func() {
 				ui.Text("TwinDesk").Style(s.FontSize(21), s.FontWeight(s.Bold))
 				ui.Text(p.status.Get).Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.MaxLines(1))
 			})
+			// 设置入口在 Windows 与 Linux 面板都有；Android 没有这个窗口，按钮不出现。
+			if openSettings != nil {
+				ui.Button("⚙ 设置").OnClick(openSettings)
+			}
 		})
 		ui.Show(p.busy.Get, func() {
 			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {

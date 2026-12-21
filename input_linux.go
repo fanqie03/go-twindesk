@@ -11,6 +11,7 @@ import (
 	"net"
 	"os"
 	"os/exec"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -476,6 +477,17 @@ func receiverControls(p *panel) {
 //go:embed scripts/setup-linux-uinput.sh
 var setupLinuxInput string
 
+// savedLinuxSetupScript 把内嵌脚本落到临时文件，供 pkexec 不可用时手动执行。
+// 应用经 install.sh 装进用户目录后安装包里没有这个脚本，所以不能提示"在解压目录运行"。
+// 写不出来时返回空串，由调用方退回一句不含路径的提示。
+func savedLinuxSetupScript() string {
+	path := filepath.Join(os.TempDir(), "twindesk-setup-linux-uinput.sh")
+	if err := os.WriteFile(path, []byte(strings.ReplaceAll(setupLinuxInput, "\r\n", "\n")), 0o755); err != nil {
+		return ""
+	}
+	return path
+}
+
 func prepareLinuxInput(ctx context.Context, authorize bool) (string, bool, error) {
 	if authorize {
 		script := strings.ReplaceAll(setupLinuxInput, "\r\n", "\n")
@@ -485,7 +497,10 @@ func prepareLinuxInput(ctx context.Context, authorize bool) (string, bool, error
 			if errors.As(err, &exit) && exit.ExitCode() == 126 {
 				return "", true, errors.New("已取消授权，可重新尝试")
 			}
-			return "", true, errors.New("系统授权失败，请检查 pkexec 或在解压目录运行 sudo sh ./setup-linux-uinput.sh 后重新登录")
+			if hint := savedLinuxSetupScript(); hint != "" {
+				return "", true, errors.New("系统授权失败：请确认 pkexec 可用，或在终端执行 sudo sh " + hint + " 后重新登录")
+			}
+			return "", true, errors.New("系统授权失败：请确认 pkexec 可用，再点「一键授权并重试」")
 		}
 	}
 	// 等待连接时不持有虚拟设备，配对通过后为每次会话重新打开。

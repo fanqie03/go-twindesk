@@ -109,24 +109,36 @@ jobs:
           go-version-file: go.mod
           cache: true
 
-      # Linux 桌面端不含更新插件，仍按普通二进制发布；签名更新只覆盖 Windows。
-      - name: Build Linux TwinDesk
+      - name: Install matching MyGo CLI
+        run: go install github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)
+
+      # Linux 与 Windows 走同一条签名更新链路：mygo 产出带 install.sh 的归档、
+      # 签名清单与增量包。停在用户目录（install.sh 装到 ~/.local/share）的版本
+      # 才能写自己；deb/rpm 只作为系统包管理器的安装方式附带发布。
+      - name: Build, sign and upload updates
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+          CGO_ENABLED: '0'
+        shell: bash
         run: |
-          mkdir -p dist
-          CGO_ENABLED=0 GOOS=linux GOARCH=${{ matrix.arch }} go build -trimpath -ldflags="-s -w" -o dist/TwinDesk .
-          chmod 0755 dist/TwinDesk
-          install -m 0755 scripts/setup-linux-uinput.sh dist/setup-linux-uinput.sh
-          cd dist
-          tar -czf TwinDesk-linux-${{ matrix.arch }}.tar.gz TwinDesk setup-linux-uinput.sh
-          sha256sum TwinDesk-linux-${{ matrix.arch }}.tar.gz > SHA256SUMS.txt
+          args=(-platform linux/${{ matrix.arch }} --skip-installer -o dist)
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            args+=(-upload)
+          fi
+          mygo build "${args[@]}"
 
       - uses: actions/upload-artifact@v4
         with:
           name: linux-${{ matrix.arch }}
           if-no-files-found: error
           path: |
-            dist/TwinDesk-linux-${{ matrix.arch }}.tar.gz
-            dist/SHA256SUMS.txt
+            dist/linux-${{ matrix.arch }}/*.tar.gz
+            dist/linux-${{ matrix.arch }}/*.deb
+            dist/linux-${{ matrix.arch }}/*.rpm
+            dist/linux-${{ matrix.arch }}/install.sh
+            dist/linux-${{ matrix.arch }}/update-*.json
+            dist/SHA256SUMS
 
   android:
     name: Android ARM64 + ARMv7
@@ -209,7 +221,9 @@ jobs:
         run: |
           tag="$GITHUB_REF_NAME"
           mkdir -p release
-          find assets \( -name '*.apk' -o -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release/ \;
+          # linux 两个架构各带一份同名 install.sh，只留一份（脚本运行时自己识别架构）；
+          # mygo -upload 已经传过归档、清单、install.sh 与 SHA256SUMS，这里只补手动下载用的包。
+          find assets \( -name '*.apk' -o -name '*.zip' -o -name '*.tar.gz' -o -name '*.deb' -o -name '*.rpm' \) -exec cp {} release/ \;
           ls -l release
           # windows 作业已用 mygo build -upload 建好草稿 Release；若它失败，
           # 这里补建，避免其余平台的包无处可放。

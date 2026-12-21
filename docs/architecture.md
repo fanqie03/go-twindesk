@@ -17,7 +17,8 @@ permalink: /architecture.html
 | 屏幕 | screens.go、arrangement.go、crossing.go、display_link.go、board_windows.go | 显示器发现、排列、边界通道和坐标映射 |
 | 会话 | link.go、protocol.go、transfer.go、receiver.go、discovery.go、trust.go | TLS、配对、发现、信任和重连 |
 | 共享 | sharing.go、sharing_desktop.go | 剪贴板同步和文件传输 |
-| 更新 | updates_windows.go（MyGo 的 updater 插件）、mygo.json 的 updates | 签名清单检查、下载、安装、失败回滚 |
+| 更新 | updates_desktop.go（MyGo 的 updater 插件）、mygo.json 的 updates | Windows 与 Linux 的签名清单检查、下载、安装、失败回滚 |
+| 设置 | settings_desktop.go | 左栏分组、右栏卡片；「更新」分组读写 updater.json |
 | Android | androidinput/ | 无障碍服务、TV 横幅和 Gradle 资源注入 |
 
 ## 连接流程

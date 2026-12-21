@@ -16,21 +16,24 @@ TwinDesk 让局域网设备共享键鼠。Windows 桌面端可用实体键鼠跨
 安装包从仓库 Release 的 `latest` 下载，文件名固定，可直接引用：
 
 - Windows：`TwinDesk-windows-x64.zip`（Intel/AMD 电脑）或 `TwinDesk-windows-arm64.zip`（骁龙等 ARM 电脑），解压后运行 `TwinDesk.exe`，无需安装。拿不准时在「设置 → 系统 → 系统信息」里看「系统类型」。
-- Linux：下载对应架构的 tar.gz 并解压后运行 TwinDesk。X11 使用 XTest，Wayland 使用 uinput。默认显示跨屏辅助箭头。
+- Linux：用仓库提供的 `install.sh` 安装到用户目录，装完可从应用菜单启动；X11 使用 XTest，Wayland 使用 uinput。默认显示跨屏辅助箭头。
 - Android：`TwinDesk-android-arm64.apk`（多数手机、平板和 TV）或 `TwinDesk-android-armv7.apk`（仅支持 32 位 ARM 的老设备）。
 
-每个 Release 附带 `SHA256SUMS`，安装前建议先校验。Windows 端装好之后会自己检查更新（启动后不久一次、之后每天一次），托盘菜单里的「检查更新…」可随时手动检查。
+每个 Release 附带 `SHA256SUMS`，安装前建议先校验。Windows 与 Linux 桌面端装好之后都会自己检查更新（启动后不久一次、之后每天一次），主面板右上角的「设置」里可查看上次检查时间、开关自动检查与自动下载，也能随时点「检查更新」。
 
-Ubuntu 下载 TwinDesk-linux-amd64.tar.gz 后，在终端运行：
+Linux 推荐用安装脚本装进用户目录（`~/.local/share`，并在 `~/.local/bin` 建立启动链接、注册应用菜单项）：
 
 ~~~bash
-mkdir -p ~/TwinDesk
-tar -xzf ~/Downloads/TwinDesk-linux-amd64.tar.gz -C ~/TwinDesk
-cd ~/TwinDesk
-./TwinDesk
+curl -fsSL https://github.com/fanqie03/go-twindesk/releases/latest/download/install.sh | sh
 ~~~
 
-压缩包内的 `TwinDesk` 已带可执行权限，终端解压后不需要再运行 chmod。如果图形归档管理器解压后提示没有执行权限，在解压目录运行 `chmod +x TwinDesk`，再用 `./TwinDesk` 启动。chmod 作用于解压后的 TwinDesk 文件，不是 .tar.gz 压缩包。ARM64 设备使用 TwinDesk-linux-arm64.tar.gz，步骤相同。
+也可以先下载对应架构的归档，再交给同一个脚本安装（脚本会按当前系统选择目录与依赖检查）：
+
+~~~bash
+sh install.sh ~/Downloads/go-twindesk-0.5.3-linux-amd64.tar.gz
+~~~
+
+装到用户目录的版本可以自我更新；用 `.deb`、`.rpm` 或 `PKGBUILD` 走系统包管理器的安装则由包管理器负责升级，此时应用里的「自动检查更新」会显示为不可用。卸载执行 `sh install.sh --uninstall`。
 
 ## 建立连接
 

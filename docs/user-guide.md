@@ -28,23 +28,26 @@ Windows 主控最多同时连接四台设备。连接时选择空闲位置；已
 
 ## Linux 桌面
 
-Ubuntu 下载 TwinDesk-linux-amd64.tar.gz 后，可在终端运行：
+推荐用 Release 里的安装脚本把 TwinDesk 装进用户目录，装完可从应用菜单启动，也能自更新：
 
 ~~~bash
-mkdir -p ~/TwinDesk
-tar -xzf ~/Downloads/TwinDesk-linux-amd64.tar.gz -C ~/TwinDesk
-cd ~/TwinDesk
-./TwinDesk
+curl -fsSL https://github.com/fanqie03/go-twindesk/releases/latest/download/install.sh | sh
 ~~~
 
-压缩包内的 `TwinDesk` 已设置可执行权限，终端用 tar 解压后不需要手动 chmod。若图形归档管理器没有保留权限，在解压目录执行 `chmod +x TwinDesk`，再运行 `./TwinDesk`。需要给解压后的 TwinDesk 加权限，不能给 .tar.gz 压缩包加权限。ARM64 设备改用 TwinDesk-linux-arm64.tar.gz。
+也可以先下载对应架构的归档再交给脚本安装（amd64 用 `linux-amd64`，ARM64 设备用 `linux-arm64`）：
+
+~~~bash
+sh install.sh ~/Downloads/go-twindesk-<版本>-linux-amd64.tar.gz
+~~~
+
+脚本把文件放到 `~/.local/share`，在 `~/.local/bin` 建立启动链接并注册应用菜单项；`sh install.sh --uninstall` 卸载。若想手动运行而不安装，解压归档后直接执行其中的 `go-twindesk` 二进制；这种方式下程序无法写自身目录，设置窗口里的更新选项会显示为不可用。
 
 Linux amd64 与 arm64 版本使用 MyGo 桌面窗口。可输入对端 IPv4 地址，用触控板控制已配对设备；也可选择「作为被控设备等待连接」。X11 下如果系统提供 libXtst.so.6 和 XTEST 扩展，即可直接接收键鼠。
 
-Wayland 会话或 XTest 不可用时，程序会尝试使用 /dev/uinput。若缺少权限，点击「一键授权并重试」，在系统授权窗口确认。程序通过 pkexec 加载 uinput 模块并把当前用户加入专用组，然后自动重试。若系统缺少 pkexec 或图形授权代理，可在解压目录运行以下命令。
+Wayland 会话或 XTest 不可用时，程序会尝试使用 /dev/uinput。若缺少权限，点击「一键授权并重试」，在系统授权窗口确认。程序通过 pkexec 加载 uinput 模块并把当前用户加入专用组，然后自动重试。若系统缺少 pkexec 或图形授权代理，提示里会给出内嵌脚本写出的临时文件路径，可在终端执行：
 
 ~~~bash
-sudo sh ./setup-linux-uinput.sh "$USER"
+sudo sh /tmp/twindesk-setup-linux-uinput.sh "$USER"
 ~~~
 
 脚本只给 /dev/uinput 写权限，不给程序读取 /dev/input 实体键盘的权限。有 setfacl 时会尝试为当前会话立即授权；若仍提示权限不足，请注销桌面并重新登录。从 Windows 移入 Linux 后，松开按键和鼠标按钮，向进入时的边缘外移动即可返回。也可在 Windows 主控端按 F12。默认勾选「跨屏时显示辅助光标」，从 Windows 移入时会显示青色箭头，返回或断开后自动隐藏。箭头异步跟随最新位置，鼠标事件逐条处理。该功能需要 X11 或 XWayland 及 XShape 1.1，连接状态会显示启用结果。如果桌面已正常显示原生光标，可在等待连接前取消勾选。Linux 主控端仅支持触控板，字符输入使用 US 键位映射，非 ASCII 字符暂不支持。

@@ -18,6 +18,10 @@ var desktopSharing bool
 // 启动时安装插件，菜单与托盘里的"检查更新…"交给它。
 var startUpdates func()
 var checkUpdates func()
+
+// 设置窗口是桌面端独有的界面，Android 为 nil；主面板的「设置」按钮和托盘菜单
+// 都走它，因此入口只有一处实现。
+var openSettings func()
 var clipEnabled atomic.Bool
 var shareNotice func(string)
 var applyClip func(*session, int32, []byte)

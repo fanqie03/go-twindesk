@@ -27,6 +27,7 @@ type panel struct {
 	fileReady             *ui.Signal[bool]
 	localAddressRequested bool
 	busy, verify, ready   *ui.Signal[bool]
+	connecting            *ui.Signal[bool]
 	sessionActive         *ui.Signal[bool]
 	link                  *session
 	queue                 chan<- event
@@ -50,6 +51,7 @@ func (p *panel) startConfigured(addr string, handler func(context.Context, <-cha
 	} else {
 		p.busy.Set(true)
 	}
+	p.connecting.Set(true)
 	p.status.Set("正在连接…")
 	link.report = func(msg string, ask bool) {
 		mygo.RunOnMain(func() {
@@ -78,9 +80,11 @@ func (p *panel) startConfigured(addr string, handler func(context.Context, <-cha
 			p.queue = nil
 			p.link = nil
 			p.ready.Set(false)
+			p.connected.Set("暂无连接")
 			p.verify.Set(false)
 			p.sessionActive.Set(false)
 			p.busy.Set(false)
+			p.connecting.Set(false)
 			p.text.Set("")
 			p.status.Set(msg)
 		})
@@ -118,8 +122,8 @@ func (p *panel) connect() {
 	}
 	p.start(addr, func(ctx context.Context, in <-chan event, out chan<- event) error {
 		out <- event{enter, 0, padMode}
-		mygo.RunOnMain(func() { p.queue = out; p.ready.Set(true) })
-		defer mygo.RunOnMain(func() { p.queue = nil; p.ready.Set(false) })
+		mygo.RunOnMain(func() { p.queue = out; p.ready.Set(true); p.connected.Set("已连接 · " + addr) })
+		defer mygo.RunOnMain(func() { p.queue = nil; p.ready.Set(false); p.connected.Set("暂无连接") })
 		select {
 		case <-ctx.Done():
 		case <-in:
@@ -296,11 +300,12 @@ func (p *panel) view() {
 			})
 		}, func() {
 			ui.Show(func() bool { return desktopUI }, func() {
-				// Linux 桌面用与 Windows 相同的“左侧连接控制、右侧屏幕区”信息层级；
-				// Win32 画布不能跨平台复用，因此右侧由 MyGo 原生控件呈现桌面排列状态。
+				// Windows 与 Linux PC 端共用 MyGo 的连接面板结构，平台回调只提供各自的屏幕排列内容。
 				ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill), s.Gap(18)).Children(func() {
-					ui.ScrollView().Style(s.Width(430), s.Height(s.Fill)).Children(func() {
-						ui.Column().Style(s.Width(s.Fill), s.Gap(12)).Children(func() {
+					// 桌面左栏内容通常高于窗口；在横向 Row 中同时声明高度填充和增长，
+					// 让滚动视口占满可用客户区，避免末尾卡片被窗口底边裁切。
+					ui.ScrollView().Style(s.Width(430), s.Height(s.Fill), s.Grow(1)).Children(func() {
+						ui.Column().Style(s.Width(s.Fill), s.Gap(12), s.Padding(0, 0, 96, 0)).Children(func() {
 							card := s.Of(s.Width(s.Fill), s.Padding(18), s.Gap(12), s.Radius(16), s.Background(cardSurface))
 							ui.Column().Style(card).Children(func() {
 								ui.Text("连接设备").Style(s.FontSize(20), s.FontWeight(s.Bold))
@@ -308,7 +313,7 @@ func (p *panel) view() {
 									controllerControls(p)
 								}
 								ui.Show(func() bool { return desktopPosition }, func() {
-									ui.Select(p.position, []string{"右侧", "左侧", "下方", "上方"}).Label("设备位置").Style(s.Width(s.Fill))
+									ui.Select(p.position, []string{"右侧", "左侧", "下方", "上方"}).Label("设备位置").Style(s.Width(s.Fill)).Disabled(func() bool { return p.connecting.Get() || p.busy.Get() })
 									ui.Watch(p.position.Get, func(value, _ string) {
 										if desktopPositionChanged != nil {
 											desktopPositionChanged(p, value)
@@ -316,14 +321,10 @@ func (p *panel) view() {
 									})
 								})
 								ui.Text("对端 IPv4").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-								ui.TextInput(p.host).Placeholder("例如 192.168.1.20").OnSubmit(p.connect).Style(s.Width(s.Fill), s.Height(42))
-								ui.PrimaryButton("连接电脑").Style(s.Width(s.Fill), s.Height(42)).OnClick(p.connect)
-								if desktopShare != nil {
-									ui.Button(p.clipLabel.Get).Style(s.Width(s.Fill), s.Height(40)).OnClick(func() { desktopShare(p) })
-								}
-								if desktopSendFile != nil {
-									ui.Button("发送文件…").Style(s.Width(s.Fill), s.Height(40)).Disabled(func() bool { return !p.fileReady.Get() }).OnClick(func() { desktopSendFile(p) })
-								}
+								ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+									ui.TextInput(p.host).Placeholder("例如 192.168.1.20").OnSubmit(p.connect).Style(s.Grow(1), s.Height(42)).Disabled(func() bool { return p.connecting.Get() || p.busy.Get() })
+									ui.PrimaryButton("连接电脑").Style(s.Width(132), s.Height(42)).Disabled(func() bool { return p.connecting.Get() || p.busy.Get() }).OnClick(p.connect)
+								})
 							})
 							if hasReceiver {
 								ui.Column().Style(card).Children(func() { ui.Text("本机 IPv4").Style(s.FontSize(20), s.FontWeight(s.Bold)); receiverControls(p) })
@@ -331,6 +332,7 @@ func (p *panel) view() {
 							ui.Column().Style(card).Children(func() {
 								ui.Text("连接状态").Style(s.FontSize(18), s.FontWeight(s.Bold))
 								ui.Text(p.status.Get).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+								ui.Text(p.connected.Get).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 								ui.Show(p.verify.Get, func() {
 									ui.PrimaryButton("校验码一致，连接并记住设备").Style(s.Width(s.Fill), s.Height(42)).OnClick(func() {
 										p.confirm()
@@ -339,6 +341,20 @@ func (p *panel) view() {
 								ui.Show(p.sessionActive.Get, func() { ui.Button("断开连接").Style(s.Width(s.Fill), s.Height(40)).OnClick(p.disconnect) })
 								ui.Show(p.busy.Get, func() { ui.Button("断开连接").Style(s.Width(s.Fill), s.Height(40)).OnClick(p.disconnect) })
 							})
+							if desktopShare != nil || desktopSendFile != nil {
+								ui.Column().Style(card).Children(func() {
+									ui.Text("共享").Style(s.FontSize(18), s.FontWeight(s.Bold))
+									ui.Row().Style(s.Width(s.Fill), s.Gap(8)).Children(func() {
+										if desktopShare != nil {
+											ui.Button(p.clipLabel.Get).Style(s.Grow(1), s.Height(40)).OnClick(func() { desktopShare(p) })
+										}
+										if desktopSendFile != nil {
+											ui.Button("发送文件…").Style(s.Grow(1), s.Height(40)).Disabled(func() bool { return !p.fileReady.Get() }).OnClick(func() { desktopSendFile(p) })
+										}
+									})
+									ui.Text("只向所选设备发送：剪贴板 8 MiB，文件 512 MiB。").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+								})
+							}
 							ui.Column().Style(card).Children(func() {
 								ui.Text("可信设备").Style(s.FontSize(18), s.FontWeight(s.Bold))
 								ui.Text("清除记录后，之后连接需要重新核对校验码。").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
@@ -412,7 +428,7 @@ func (p *panel) remotePad() {
 	ui.PrimaryButton("单击").Style(s.Height(60), s.Width(s.Fill)).OnClick(func() { p.click(2) }).AutoFocus()
 }
 func newPanel() *panel {
-	return &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), localAddress: ui.NewSignal(""), nearby: ui.NewSignal(""), selectedNearby: ui.NewSignal(""), position: ui.NewSignal("右侧"), connected: ui.NewSignal("暂无连接"), clipLabel: ui.NewSignal("○ 剪贴板同步：已关闭"), clipOn: ui.NewSignal(false), fileReady: ui.NewSignal(false), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false), sessionActive: ui.NewSignal(false)}
+	return &panel{host: ui.NewSignal(""), text: ui.NewSignal(""), localAddress: ui.NewSignal(""), nearby: ui.NewSignal(""), selectedNearby: ui.NewSignal(""), position: ui.NewSignal("右侧"), connected: ui.NewSignal("暂无连接"), clipLabel: ui.NewSignal("○ 剪贴板同步：已关闭"), clipOn: ui.NewSignal(false), fileReady: ui.NewSignal(false), status: ui.NewSignal("请在目标电脑上开启等待连接"), busy: ui.NewSignal(false), verify: ui.NewSignal(false), ready: ui.NewSignal(false), sessionActive: ui.NewSignal(false), connecting: ui.NewSignal(false)}
 }
 
 func runMobile() {

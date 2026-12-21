@@ -242,7 +242,7 @@ func linuxControllerControls(p *panel) {
 			return []string{"正在搜索局域网设备…"}
 		}
 		return strings.Split(list, "\n")
-	}).Style(s.Width(s.Fill))
+	}).Style(s.Width(s.Fill)).Disabled(func() bool { return p.connecting.Get() || p.busy.Get() })
 	ui.Watch(p.selectedNearby.Get, func(value, _ string) {
 		if i := strings.LastIndex(value, "   ·   "); i >= 0 {
 			p.host.Set(value[i+len("   ·   "):])
@@ -253,8 +253,7 @@ func linuxControllerControls(p *panel) {
 func linuxDesktopBoard(p *panel) {
 	card := s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(24), s.Gap(20), s.Radius(18), s.Background(s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1C2731"))))
 	ui.Column().Style(card).Children(func() {
-		ui.Text("局域网设备布局").Style(s.FontSize(18), s.FontWeight(s.Bold))
-		ui.Text("主控设备                 被控设备").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
+		ui.Text("屏幕排列").Style(s.FontSize(18), s.FontWeight(s.Bold))
 		ui.Row().Style(s.Width(s.Fill), s.Grow(1), s.Gap(18), s.Align(s.Center)).Children(func() {
 			ui.Box().Style(s.Width(220), s.Height(150), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
 				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
@@ -262,17 +261,16 @@ func linuxDesktopBoard(p *panel) {
 					ui.Text("Linux · 触控板主控").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
 				})
 			})
-			ui.Text("⟷").Style(s.FontSize(28), s.TextColor(s.Palette.Accent))
-			ui.Box().Style(s.Width(220), s.Height(150), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
-				ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
-					ui.Text(func() string {
-						if p.ready.Get() {
-							return p.host.Get()
-						}
-						return "等待连接"
-					}).Style(s.FontSize(18), s.FontWeight(s.Bold))
-					ui.Text("远端屏幕").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+			ui.Show(p.ready.Get, func() {
+				ui.Text("⟷").Style(s.FontSize(28), s.TextColor(s.Palette.Accent))
+				ui.Box().Style(s.Width(220), s.Height(150), s.Radius(12), s.Background(s.Palette.Surface)).Children(func() {
+					ui.Column().Style(s.Width(s.Fill), s.Height(s.Fill), s.Align(s.Center), s.Justify(s.Center), s.Gap(8)).Children(func() {
+						ui.Text(p.host.Get).Style(s.FontSize(18), s.FontWeight(s.Bold))
+						ui.Text("对端屏幕").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
+					})
 				})
+			}, func() {
+				ui.Text("尚未连接被控设备").Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
 			})
 		})
 		ui.Text(func() string {
@@ -311,17 +309,30 @@ func receiverControls(p *panel) {
 		return p.localAddress.Get()
 	}).Style(s.FontSize(16))
 	ui.Button("作为被控设备等待连接").Style(s.Height(46)).OnClick(func() {
+		p.busy.Set(true)
 		go func() {
 			f, err := uinput()
 			if err != nil {
-				mygo.RunOnMain(func() { p.status.Set(err.Error()) })
+				mygo.RunOnMain(func() { p.busy.Set(false); p.status.Set(err.Error()) })
 				return
 			}
 			syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uiDevDestroy, 0)
 			f.Close()
-			mygo.RunOnMain(func() { p.start("", linuxReceive) })
+			mygo.RunOnMain(func() {
+				p.busy.Set(false)
+				p.start("", func(ctx context.Context, in <-chan event, out chan<- event) error {
+					mygo.RunOnMain(func() {
+						p.ready.Set(true)
+						p.connected.Set("主控设备已连接")
+						p.status.Set("已连接主控机")
+					})
+					defer mygo.RunOnMain(func() { p.ready.Set(false); p.connected.Set("暂无连接") })
+					return linuxReceive(ctx, in, out)
+				})
+				p.status.Set("等待主控机连接")
+			})
 		}()
-	})
+	}).Disabled(func() bool { return p.busy.Get() || p.sessionActive.Get() })
 	ui.Text("Linux 通过 /dev/uinput 注入键鼠，X11 与 Wayland 均可接收。字符输入使用常见 US 键位映射；非 ASCII 字符暂不支持。")
 }
 

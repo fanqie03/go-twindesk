@@ -120,6 +120,23 @@ func printablePeerName(name string) string {
 // 仅在空闲窗口可见时监听。限制列表长度，只在设备增减或更名时刷新控件。
 func discover(socket *net.UDPConn, notify func([]peer)) error {
 	lastSeen := make(map[netip.Addr]time.Time)
+	// 本机作为接收端广播时，发现套接字也会收到自己的广播；排除所有本机 IPv4，
+	// 并结合公告名辨认本机发出的包，避免把其他设备或测试报文误当作自身广播。
+	local := make(map[netip.Addr]struct{})
+	localName, _ := os.Hostname()
+	if localName == "" {
+		localName = "TwinDesk"
+	}
+	localName = printablePeerName(localName)
+	if addresses, err := net.InterfaceAddrs(); err == nil {
+		for _, address := range addresses {
+			if ipNet, ok := address.(*net.IPNet); ok {
+				if ip, ok := netip.AddrFromSlice(ipNet.IP.To4()); ok {
+					local[ip] = struct{}{}
+				}
+			}
+		}
+	}
 	var peers []peer
 	var buf [128]byte
 	nextSweep := time.Now().Add(beaconInterval)
@@ -147,17 +164,19 @@ func discover(socket *net.UDPConn, notify func([]peer)) error {
 			nextSweep = now.Add(beaconInterval)
 		}
 		if p, ok := parsePeer(buf[:n], from.Addr()); ok {
-			i := slices.IndexFunc(peers, func(other peer) bool { return other.ip == p.ip })
-			if i >= 0 {
-				lastSeen[p.ip] = now
-				if peers[i] != p {
-					peers[i] = p
+			if _, self := local[p.ip]; !self || p.name != localName {
+				i := slices.IndexFunc(peers, func(other peer) bool { return other.ip == p.ip })
+				if i >= 0 {
+					lastSeen[p.ip] = now
+					if peers[i] != p {
+						peers[i] = p
+						changed = true
+					}
+				} else if len(peers) < maxPeers {
+					lastSeen[p.ip] = now
+					peers = append(peers, p)
 					changed = true
 				}
-			} else if len(peers) < maxPeers {
-				lastSeen[p.ip] = now
-				peers = append(peers, p)
-				changed = true
 			}
 		}
 		if changed {

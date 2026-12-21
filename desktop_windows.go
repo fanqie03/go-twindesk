@@ -13,6 +13,9 @@ import (
 	"github.com/egoist/mygo/ui"
 )
 
+// MyGo 版排列画布不依赖信号绘制；布局快照到达时由 refreshBoard 显式重绘。
+var windowsBoardCanvas ui.Element
+
 func init() {
 	hasReceiver = true
 	desktopUI = true
@@ -82,7 +85,7 @@ func windowsControllerControls(p *panel) {
 			return []string{"正在查找等待连接的电脑…"}
 		}
 		return strings.Split(list, "\n")
-	}).Style(s.Width(s.Fill))
+	}).Style(s.Width(s.Fill)).Disabled(func() bool { return p.connecting.Get() || p.busy.Get() })
 	ui.Watch(p.selectedNearby.Get, func(value, _ string) {
 		if i := strings.LastIndex(value, "   ·   "); i >= 0 {
 			p.host.Set(value[i+len("   ·   "):])
@@ -173,6 +176,7 @@ func refreshWindowsPanel(p *panel) {
 	}
 	p.connected.Set(strings.Join(rows, "\n"))
 	p.sessionActive.Set(current != nil || hasPeers())
+	p.connecting.Set(current != nil)
 	p.busy.Set(false)
 	p.fileReady.Set(selectedPeer() != nil)
 	p.clipOn.Set(clipEnabled.Load())
@@ -191,14 +195,15 @@ func updateDesktopPanel(message string, verify bool) {
 	p.status.Set(message)
 	p.verify.Set(verify)
 	refreshWindowsPanel(p)
+	// 连接状态可能会移除等待模式的预览屏幕；自绘画布不会跟随文本信号自动重画。
+	refreshBoard()
 }
 
 func windowsDesktopBoard(p *panel) {
 	card := s.Of(s.Width(s.Fill), s.Grow(1), s.Padding(24), s.Gap(16), s.Radius(18), s.Background(s.Palette.Surface))
 	ui.Column().Style(card).Children(func() {
 		ui.Text("本机显示器与对端位置").Style(s.FontSize(18), s.FontWeight(s.Bold))
-		var canvas ui.Element
-		canvas = ui.Box().Style(s.Width(s.Fill), s.Height(350), s.Radius(14), s.Background(s.Palette.Background)).Draw(func(paint *ui.Painter, box ui.Rect) {
+		windowsBoardCanvas = ui.Box().Style(s.Width(s.Fill), s.Height(350), s.Radius(14), s.Background(s.Palette.Background)).Draw(func(paint *ui.Painter, box ui.Rect) {
 			paintWindowsArrangement(paint, box)
 		}).OnPointer(func(ev ui.PointerEvent) {
 			pos := point{int32(ev.X), int32(ev.Y)}
@@ -210,7 +215,7 @@ func windowsDesktopBoard(p *panel) {
 			case ui.PointerMove:
 				if dragging.valid() {
 					dragMyGoBoardTo(pos)
-					canvas.Repaint()
+					windowsBoardCanvas.Repaint()
 				}
 			case ui.PointerRelease, ui.PointerCancel:
 				if dragging.valid() {
@@ -218,7 +223,7 @@ func windowsDesktopBoard(p *panel) {
 						commitBoard(preview)
 					}
 					dragging, preview = -1, nil
-					canvas.Repaint()
+					windowsBoardCanvas.Repaint()
 				}
 			}
 		})
@@ -251,11 +256,6 @@ func paintWindowsArrangement(p *ui.Painter, box ui.Rect) {
 			all = r.appendTo(all)
 		}
 	}
-	if current != nil && current.host == "" && len(local) > 0 {
-		remote := screens{{ID: 0xfffffff0, W: local[0].W, H: local[0].H, Scale: local[0].Scale}}
-		off, _ := snap(local, remote, nil, centered(local, remote, direction))
-		all = newRoute(&local, &remote, off, false).appendTo(all)
-	}
 	if len(all) == 0 {
 		return
 	}
@@ -272,11 +272,6 @@ func paintWindowsArrangement(p *ui.Painter, box ui.Rect) {
 				drawn = r.appendTo(drawn)
 			}
 		}
-	}
-	if current != nil && current.host == "" && len(local) > 0 {
-		remote := screens{{ID: 0xfffffff0, W: local[0].W, H: local[0].H, Scale: local[0].Scale}}
-		off, _ := snap(local, remote, nil, centered(local, remote, direction))
-		drawn = newRoute(&local, &remote, off, false).appendTo(drawn)
 	}
 	for i, m := range drawn {
 		a := boardView.project(m.origin())

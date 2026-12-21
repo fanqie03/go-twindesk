@@ -9,7 +9,7 @@ import (
 
 func receiverControls(p *panel) {
 	ui.Text(addresses()).Style(s.FontSize(14), s.TextColor(s.Palette.TextMuted))
-	ui.Button("作为被控设备等待连接").Style(s.Width(s.Fill), s.Height(42)).OnClick(func() {
+	ui.Button("作为被控设备等待连接").Style(s.Width(s.Fill), s.Height(42)).Disabled(func() bool { return p.sessionActive.Get() || p.busy.Get() }).OnClick(func() {
 		windowsPanelPosition(p, p.position.Get())
 		start("")
 	})

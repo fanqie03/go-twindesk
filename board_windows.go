@@ -150,6 +150,9 @@ func screenNotification() {
 }
 
 func refreshBoard() {
+	if windowsBoardCanvas.Valid() {
+		windowsBoardCanvas.Repaint()
+	}
 	if boardWindow == 0 {
 		return
 	}

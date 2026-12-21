@@ -7,6 +7,7 @@ permalink: /changelog.html
 
 ## 0.5.2
 
+- 更正 Windows exe、Linux/Android 下载包大小和 Windows 托盘常驻内存说明，并补充 Ubuntu 解压后执行权限的处理步骤。
 - Linux 被控端新增跨屏辅助光标，可穿透点击并异步跟随最新位置，减少虚拟机中的光标拖尾。
 - Linux 接收端逐条处理鼠标移动、按键和拖动，保留跨屏返回与点击顺序。
 - X11 使用 XTest，Wayland 使用 uinput 绝对坐标设备显示鼠标位置。

@@ -28,6 +28,17 @@ Windows 主控最多同时连接四台设备。连接时选择空闲位置；已
 
 ## Linux 桌面
 
+Ubuntu 下载 TwinDesk-linux-amd64.tar.gz 后，可在终端运行：
+
+~~~bash
+mkdir -p ~/TwinDesk
+tar -xzf ~/Downloads/TwinDesk-linux-amd64.tar.gz -C ~/TwinDesk
+cd ~/TwinDesk
+./TwinDesk
+~~~
+
+压缩包内的 `TwinDesk` 已设置可执行权限，终端用 tar 解压后不需要手动 chmod。若图形归档管理器没有保留权限，在解压目录执行 `chmod +x TwinDesk`，再运行 `./TwinDesk`。需要给解压后的 TwinDesk 加权限，不能给 .tar.gz 压缩包加权限。ARM64 设备改用 TwinDesk-linux-arm64.tar.gz。
+
 Linux amd64 与 arm64 版本使用 MyGo 桌面窗口。可输入对端 IPv4 地址，用触控板控制已配对设备；也可选择「作为被控设备等待连接」。X11 下如果系统提供 libXtst.so.6 和 XTEST 扩展，即可直接接收键鼠。
 
 Wayland 会话或 XTest 不可用时，程序会尝试使用 /dev/uinput。若缺少权限，点击「一键授权并重试」，在系统授权窗口确认。程序通过 pkexec 加载 uinput 模块并把当前用户加入专用组，然后自动重试。若系统缺少 pkexec 或图形授权代理，可在解压目录运行以下命令。

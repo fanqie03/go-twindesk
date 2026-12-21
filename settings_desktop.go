@@ -113,11 +113,8 @@ func (p *settingsPanel) view() {
 			})
 		})
 		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Padding(24, 24, 24, 24), s.Gap(18), s.Background(pane)).Children(func() {
-			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
-				ui.Text(p.section.Get).Style(s.FontSize(20), s.FontWeight(s.Bold))
-				ui.Box().Style(s.Grow(1))
-				ui.Button("✕").Label("关闭设置").OnClick(func() { settingsWindow.Hide() })
-			})
+			// 窗口自带系统标题栏，有关闭按钮，这里不再放一个 ✕。
+			ui.Text(p.section.Get).Style(s.FontSize(20), s.FontWeight(s.Bold))
 			ui.DynamicOn(func() settingsKey { return p.key() }, func(settingsKey) {
 				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
 					switch p.section.Peek() {

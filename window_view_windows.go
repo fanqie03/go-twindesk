@@ -109,7 +109,6 @@ func view() {
 	add("STATIC", "方向键微调  ·  Ctrl + 方向键换边  ·  Esc 取消拖动", 0, 0, 482, 584, 528, 28)
 	rebuildBoard()
 	initTray()
-	go checkRelease(false)
 	shell.NewProc("DragAcceptFiles").Call(window, 1)
 	if tray != nil {
 		add("STATIC", "关闭窗口收至托盘；从托盘菜单退出。", 0, 0, 24, 714, 426, 24)

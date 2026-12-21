@@ -438,9 +438,6 @@ func runMobile() {
 		if startDesktop != nil {
 			startDesktop(p)
 		}
-		if checkDesktopRelease != nil {
-			go checkDesktopRelease(false)
-		}
 		width, height := 420, 620
 		if desktopUI {
 			width, height = 1120, 760

@@ -2,23 +2,14 @@ package main
 
 import (
 	"bytes"
-	"context"
 	"image/png"
 	"log"
-	"os/exec"
 	"runtime/debug"
 	"sync/atomic"
 	"syscall"
 
 	"github.com/egoist/mygo"
 )
-
-// GUI 进程调用 gh 时不弹出额外控制台。
-func githubCommand(ctx context.Context, args ...string) *exec.Cmd {
-	cmd := exec.CommandContext(ctx, "gh", args...)
-	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true}
-	return cmd
-}
 
 var (
 	tray            *mygo.Tray
@@ -45,7 +36,7 @@ func initTray() {
 	}
 	disconnectItem = &mygo.MenuItem{Label: "断开全部连接", Disabled: true, Click: func(*mygo.MenuItem, *mygo.Window) { disconnect() }}
 	menu := mygo.NewMenu([]*mygo.MenuItem{
-		{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { go checkRelease(true) }},
+		{Label: "检查更新…", Click: func(*mygo.MenuItem, *mygo.Window) { checkUpdates() }},
 		{Label: "同步剪贴板 · 所选设备", Type: mygo.MenuItemCheckbox, Click: func(item *mygo.MenuItem, _ *mygo.Window) { item.SetChecked(toggleClipboard(selectedPeer)) }},
 		{Label: "发送文件到所选设备…", Click: func(*mygo.MenuItem, *mygo.Window) { chooseFile(selectedPeer()) }},
 		{Label: "登录时启动", Type: mygo.MenuItemCheckbox, Checked: mygo.App.OpenAtLogin(), Click: func(item *mygo.MenuItem, _ *mygo.Window) {

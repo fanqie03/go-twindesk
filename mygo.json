@@ -2,7 +2,12 @@
   "name": "go-twindesk",
   "displayName": "Go TwinDesk",
   "identifier": "io.github.fanqie03.twindesk",
-  "version": "0.5.2",
+  "version": "0.5.3",
   "icon": "assets/icon.png",
-  "android": {"tvBanner": "androidinput/tv.xml"}
+  "android": {"tvBanner": "androidinput/tv.xml"},
+  "updates": {
+    "publicKey": "lQfcLZxHtSI+BfI5Et1xn06YAdz5zwXi9LvwxA7zunk=",
+    "github": "fanqie03/go-twindesk",
+    "deltas": 3
+  }
 }

@@ -21,7 +21,6 @@ var clipTarget func() *session
 
 func init() {
 	desktopSharing = true
-	checkDesktopRelease = checkRelease
 	shareNotice = func(msg string) { go mygo.Dialog.Message(mygo.MessageOptions{Title: "TwinDesk", Message: msg}) }
 	saveIncoming = saveFile
 	applyClip = receiveClip

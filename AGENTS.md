@@ -38,7 +38,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 
 ### P2
 
-- 检查 GitHub Release 并校验更新资产后升级。
+- 签名更新：MyGo 的 updater 插件检查签名清单并安装，支持增量包与启动失败回滚。
 - Windows 剪贴板同步与局域网传文件：面板按钮、托盘菜单和拖放三个入口共用一套状态，功能可用但真机验证仍未完成。
 
 ## 架构和关键文件
@@ -53,9 +53,9 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - `discovery.go`：局域网 UDP 设备发现。
 - `trust.go`：可信设备和身份材料持久化。
 - `sharing.go`、`sharing_desktop.go`：桌面端剪贴板同步与文件传输，含面板按钮状态同步。
-- `updates_desktop.go`：桌面端 GitHub Release 检查和更新。
-- `mygo.json`：应用版本、标识符、打包图标（`assets/icon.png`，同时是 Windows exe 图标与 Android 启动图标）和 Android TV 横幅配置。
-- `.github/workflows/build.yml`：Windows、Linux 与 Android 打包流程，推送 `v*` 标签时创建 Release 并附加安装包与 `SHA256SUMS.txt`。
+- `updates_windows.go`：注册 MyGo 的 updater 插件并接出托盘「检查更新…」；更新配置在 `mygo.json` 的 `updates` 段。
+- `mygo.json`：应用版本、标识符、打包图标（`assets/icon.png`，同时是 Windows exe 图标与 Android 启动图标）、Android TV 横幅配置和签名更新的 `updates`（公钥、GitHub 仓库、增量版本数）。
+- `.github/workflows/build.yml`：Windows、Linux 与 Android 打包流程；推送 `v*` 标签时由 `mygo build -upload` 签名并上传归档、清单与增量包到草稿 Release，其余平台的包随后附到同一个草稿，由人确认后发布。
 - `.github/workflows/pages.yml`：用 Jekyll 构建 `docs/`，并校验各页 `.html` 与站内链接。
 - `scripts/build_all.py`：本机 Windows 构建 + GitHub Android 产物汇总。
 - `docs/`：Jekyll 站点，`_config.yml` 定义布局与 `permalink`，各页 Markdown 顶部带 `permalink` 前置数据。`assets/`：项目品牌图形。
@@ -66,7 +66,7 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 - 通过会话校验码完成首次配对，配对后以公钥和角色保存设备信任。
 - 心跳用于检测断线。自动重连使用指数退避，最多等待 30 秒，并且只接受已信任的原设备身份。
 - 优先复用缓冲区，避免高频事件路径分配大对象。托盘后台状态应保持低 CPU 和内存占用。不要为了常驻功能引入体积较大的通用运行时或依赖，除非有明确需求。
-- 更新流程需验证资产大小和 SHA-256，并保留失败回滚能力。更新按 `runtime.GOARCH` 只认 `TwinDesk-windows-x64.zip` 或 `TwinDesk-windows-arm64.zip`，装错架构的包会直接起不来。
+- 更新走 MyGo 的签名更新：`mygo build` 用 `updates.publicKey` 配对的私钥签名归档与 `update-<平台>.json`，客户端只装验签通过的版本，签名绑定应用标识、平台与版本。签名私钥只在 CI Secret 与离线备份里，不进仓库；换掉私钥或公钥都要同步更新客户端与 CI，否则已安装的客户端会停止接收更新。双架构按 `windows-amd64` / `windows-arm64` 各自的清单分发，更新归档是 tar.gz，`TwinDesk-windows-*.zip` 只用于手动下载。
 - 未验证的共享通道（剪贴板 8 MiB、PNG 1600 万像素、单文件 512 MiB）保持原有上限，改动前先确认不会被误当作已交付能力。
 
 ## 开发约定
@@ -87,21 +87,24 @@ Android UI 根据可用宽度适配手机和大屏。手机采用纵向布局，
 ```powershell
 go test ./...
 go vet ./...
+$env:MYGO_UPDATER_PRIVATE_KEY = Get-Content <mygo-update.key>
 mygo build -platform windows/amd64 --skip-installer -o dist
 Copy-Item dist/windows-amd64/go-twindesk.exe dist/TwinDesk.exe -Force
 ```
+
+带签名私钥构建时，`mygo build` 额外产出 `go-twindesk-<版本>-windows-<架构>.tar.gz` 与 `update-windows-<架构>.json`；`CHANGELOG.md` 缺少当前版本小节会直接报错，因为清单的更新说明取自那里。
 
 exe 的图标、清单和版本信息来自 `mygo.json` 的 `icon: assets/icon.png`，只有 `mygo build` 会生成并链接 `.syso`；裸 `go build` 产物能跑但没有图标。改了 `brand.go` 后跑 `BRAND_ASSET=1 go test -run TestBrandAssets` 重新生成 `assets/icon.png`（Windows exe 图标与 Android 启动图标同源）。
 
 Android 需要 JDK 21、Android SDK 和 NDK，并按 `docs/build.md` 设置 `TWINDESK_RES` 与 Gradle 初始化资源。
 
-发版只靠标签：先改 `mygo.json` 的 `version`，再 `git tag vX.Y.Z && git push origin vX.Y.Z`。`Build packages` 工作流会用内置 `GITHUB_TOKEN` 创建同名 Release，附加 `TwinDesk-windows-x64.zip`、`TwinDesk-windows-arm64.zip`、两个 APK 和合并后的 `SHA256SUMS.txt`；手动触发只产出 Actions 构建产物。
+发版只靠标签：先改 `mygo.json` 的 `version` 和 `CHANGELOG.md` 的对应小节，再 `git tag vX.Y.Z && git push origin vX.Y.Z`（标签与版本不一致时工作流会失败）。Windows 作业用 `mygo build -upload` 签名并把归档、清单、增量包和 `SHA256SUMS` 传到该标签的草稿 Release，Linux/Android 作业随后附上 zip、tar.gz 与 APK；草稿不会自动发布，确认资产后执行 `gh release edit vX.Y.Z --draft=false --latest`。需要仓库 Secret `MYGO_UPDATER_PRIVATE_KEY` 与 `mygo.json` 的 `updates.publicKey` 配对。手动触发只产出 Actions 构建产物。
 
 站点用 Jekyll 构建，改动后本地可跑 `bundle exec jekyll build --source docs --destination _site` 验证。
 
 ## 交付状态与待验证事项
 
-仓库包含 Windows、Linux 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 跨屏与触控手感、Linux X11/Wayland 输入注入、Android 手机/平板/TV 遥控、剪贴板与文件传输并发、长时间运行的内存占用，以及更新失败回滚。更新流程按架构只认对应的 Windows 压缩包。
+仓库包含 Windows、Linux 与 Android 构建代码。提交功能实现不等同于完成实体设备验收。仍需在对应设备上验证 Windows 跨屏与触控手感、Linux X11/Wayland 输入注入、Android 手机/平板/TV 遥控、剪贴板与文件传输并发、长时间运行的内存占用，以及签名更新的完整链路（检查、下载、安装、重启、启动失败回滚）。更新按平台清单分发，装错架构的归档会直接起不来。
 Linux amd64/arm64 桌面端用 MyGo 重建 Windows 面板的信息结构。接收输入通过 uinput 注入，首次运行 setup-linux-uinput.sh 将当前用户加入专用 uinput 组；不开放实体键盘读取。当前不提供 Linux 实体键鼠全局捕获和跨屏边缘切换；文本输入仅有 US 键位映射，不支持非 ASCII 字符。X11 与 Wayland 接收功能仍需分别进行实体设备验收。
 
 更完整的用户操作说明、协议限制和平台构建步骤以仓库 `README.md` 为准。

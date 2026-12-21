@@ -37,7 +37,7 @@ TwinDesk 是一款使用 Go 与 [MyGo](https://github.com/egoist/mygo) 构建的
 - Windows 桌面端同步文字和 PNG 剪贴板、发送文件，面板按钮与托盘菜单共用开关。
 - Android 触控板、TV 遥控器和无障碍接收。
 - Linux 桌面触控板主控、跨屏键鼠接收和辅助光标；X11 使用 XTest，Wayland 使用 uinput。
-- 桌面端检查 GitHub Release，校验下载资产大小与 SHA-256 后更新。
+- 桌面端用 MyGo 的签名更新：启动后不久检查一次、之后每天一次，只安装签名验证通过的版本，支持增量包与失败回滚。
 
 ## 构建
 
@@ -46,11 +46,14 @@ Windows（x64 / ARM64）需要 Go 1.27.3 或兼容的更新版本，以及与本
 ~~~powershell
 go test ./...
 go vet ./...
+$env:MYGO_UPDATER_PRIVATE_KEY = Get-Content <mygo-update.key>
 mygo build -platform windows/amd64 --skip-installer -o dist
 # ARM64 设备把上面一行换成：mygo build -platform windows/arm64 --skip-installer -o dist
 ~~~
 
-Linux 可在 amd64 或 arm64 主机使用 Go 构建；Linux 接收端从原入口边缘移回 Windows，辅助箭头与键鼠输入分开处理；X11 使用 XTest，Wayland 使用 uinput。缺少 uinput 权限可点击「一键授权并重试」。Android 需要 JDK 21、Android SDK 与 NDK。Build packages 工作流会自动完成各平台打包，产物附有 SHA256SUMS.txt。推送 v* 标签即生成正式 Release。详见[构建指南](docs/build.md)。
+`MYGO_UPDATER_PRIVATE_KEY` 是签名更新的私钥（`mygo keygen` 生成，必须与 `mygo.json` 的 `updates.publicKey` 配对），带上它构建才会产出可安装的更新归档与签名清单。
+
+Linux 可在 amd64 或 arm64 主机使用 Go 构建；Linux 接收端从原入口边缘移回 Windows，辅助箭头与键鼠输入分开处理；X11 使用 XTest，Wayland 使用 uinput。缺少 uinput 权限可点击「一键授权并重试」。Android 需要 JDK 21、Android SDK 与 NDK。Build packages 工作流会自动完成各平台打包，推送 `v*` 标签时签名上传到草稿 Release，人工确认后发布。详见[构建指南](docs/build.md)。
 
 ## 项目文档
 

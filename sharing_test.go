@@ -3,7 +3,6 @@
 package main
 
 import (
-	"archive/zip"
 	"bytes"
 	"context"
 	"errors"
@@ -125,55 +124,5 @@ func TestTruncatedTransfer(t *testing.T) {
 	rx.clear()
 	if _, err := os.Stat(name); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("临时文件未删除")
-	}
-}
-func TestUpdateExtraction(t *testing.T) {
-	dir := t.TempDir()
-	path := filepath.Join(dir, "release.zip")
-	dst := filepath.Join(dir, "app.exe")
-	f, err := os.Create(path)
-	if err != nil {
-		t.Fatal(err)
-	}
-	z := zip.NewWriter(f)
-	w, err := z.Create("TwinDesk.exe")
-	if err != nil {
-		t.Fatal(err)
-	}
-	io.WriteString(w, "example")
-	if err := z.Close(); err != nil {
-		t.Fatal(err)
-	}
-	f.Close()
-	if err := unpackWindows(path, dst); err != nil {
-		t.Fatal(err)
-	}
-	if err := unpackWindows(path, dst); err == nil {
-		t.Fatal("不应覆盖已有文件")
-	}
-}
-
-// 模拟解包后文件不可用的情况，旧程序必须仍可启动。
-func TestUpdateRollback(t *testing.T) {
-	dir := t.TempDir()
-	target := filepath.Join(dir, "app.exe")
-	src := filepath.Join(dir, "candidate.exe")
-	if err := os.WriteFile(target, []byte("old"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := swapApplication(src, target); err == nil {
-		t.Fatal("缺失更新包应失败")
-	}
-	if b, err := os.ReadFile(target); err != nil || string(b) != "old" {
-		t.Fatal("回滚失败")
-	}
-	if err := os.WriteFile(src, []byte("new"), 0700); err != nil {
-		t.Fatal(err)
-	}
-	if err := swapApplication(src, target); err != nil {
-		t.Fatal(err)
-	}
-	if b, err := os.ReadFile(target); err != nil || string(b) != "new" {
-		t.Fatal("替换失败")
 	}
 }

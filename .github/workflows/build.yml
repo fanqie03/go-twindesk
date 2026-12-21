@@ -19,20 +19,9 @@ concurrency:
 
 jobs:
   windows:
-    name: Windows ${{ matrix.arch }}
+    name: Windows x64 + ARM64
     runs-on: windows-latest
     timeout-minutes: 20
-    strategy:
-      fail-fast: false
-      # 两个架构各自独立作业：任一失败不阻塞另一个出包。
-      matrix:
-        include:
-          - platform: windows/amd64
-            arch: x64
-            dir: windows-amd64
-          - platform: windows/arm64
-            arch: arm64
-            dir: windows-arm64
     steps:
       - uses: actions/checkout@v4
 
@@ -51,30 +40,56 @@ jobs:
       - name: Install matching MyGo CLI
         run: go install github.com/egoist/mygo/cmd/mygo@$(go list -m -f '{{.Version}}' github.com/egoist/mygo)
 
-      - name: Build TwinDesk.exe
+      # 标签必须与 mygo.json 的版本一致：签名清单里的版本来自这里，
+      # 对不上会让已安装的客户端收到错版本。
+      - name: Check the tag matches mygo.json
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
         run: |
-          mygo build -platform ${{ matrix.platform }} --skip-installer -o dist
-          Copy-Item dist/${{ matrix.dir }}/go-twindesk.exe dist/TwinDesk.exe -Force
+          version=$(python -c "import json;print(json.load(open('mygo.json'))['version'])")
+          if [ "v$version" != "$GITHUB_REF_NAME" ]; then
+            echo "::$GITHUB_REF_NAME 与 mygo.json 的版本 v$version 不一致" >&2
+            exit 1
+          fi
 
-      - name: Package and checksum
+      # 两个架构一次构建：mygo 为每个平台写 update-<平台>.json 与签名归档，
+      # 客户端按 runtime.GOARCH 只取自己架构的清单，装错架构会直接起不来。
+      # MYGO_UPDATER_PRIVATE_KEY 的私钥必须与 mygo.json 的 updates.publicKey 配对，
+      # 换掉任一都会让已安装的客户端拒绝后续更新。
+      - name: Build, sign and upload updates
+        env:
+          MYGO_UPDATER_PRIVATE_KEY: ${{ secrets.MYGO_UPDATER_PRIVATE_KEY }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
         run: |
-          $zip = "TwinDesk-windows-${{ matrix.arch }}.zip"
-          Compress-Archive -LiteralPath dist/TwinDesk.exe -DestinationPath "dist/$zip" -Force
-          $hash = (Get-FileHash -Algorithm SHA256 "dist/$zip").Hash.ToLower()
-          "$hash  $zip" | Set-Content -Path dist/SHA256SUMS.txt -Encoding ascii
+          args=(-platform windows/amd64,windows/arm64 --skip-installer -o dist)
+          if [ "$GITHUB_REF_TYPE" = "tag" ]; then
+            args+=(-upload)
+          fi
+          mygo build "${args[@]}"
 
-      - name: Verify executable is present
+      # 归档是更新用的包；zip 只方便手动下载，两处都附在同一个 Release 上。
+      - name: Package zips
+        shell: pwsh
         run: |
-          if (-not (Test-Path dist/TwinDesk.exe)) { throw 'dist/TwinDesk.exe 未生成' }
-          Get-ChildItem dist | Select-Object Name,Length
+          foreach ($arch in @('amd64', 'arm64')) {
+            $dir = "dist/windows-$arch"
+            $zip = if ($arch -eq 'amd64') { 'TwinDesk-windows-x64.zip' } else { 'TwinDesk-windows-arm64.zip' }
+            Copy-Item "$dir/go-twindesk.exe" "$dir/TwinDesk.exe" -Force
+            Compress-Archive -LiteralPath "$dir/TwinDesk.exe" -DestinationPath "dist/$zip" -Force
+          }
 
       - uses: actions/upload-artifact@v4
         with:
-          name: windows-${{ matrix.arch }}
+          name: windows
           if-no-files-found: error
           path: |
-            dist/TwinDesk-windows-${{ matrix.arch }}.zip
-            dist/SHA256SUMS.txt
+            dist/TwinDesk-windows-*.zip
+            dist/windows-amd64/*.tar.gz
+            dist/windows-arm64/*.tar.gz
+            dist/windows-amd64/update-*.json
+            dist/windows-arm64/update-*.json
+            dist/SHA256SUMS
 
   linux:
     name: Linux ${{ matrix.arch }}
@@ -94,6 +109,7 @@ jobs:
           go-version-file: go.mod
           cache: true
 
+      # Linux 桌面端不含更新插件，仍按普通二进制发布；签名更新只覆盖 Windows。
       - name: Build Linux TwinDesk
         run: |
           mkdir -p dist
@@ -177,8 +193,8 @@ jobs:
             out/*.apk
             out/SHA256SUMS.txt
 
-  release:
-    name: Attach assets to release
+  attach:
+    name: Attach packages to the draft release
     needs: [windows, linux, android]
     if: startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
@@ -187,18 +203,26 @@ jobs:
         with:
           path: assets
 
-      - name: Merge checksums
+      - name: Upload packages to the draft release
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
+          tag="$GITHUB_REF_NAME"
           mkdir -p release
           find assets \( -name '*.apk' -o -name '*.zip' -o -name '*.tar.gz' \) -exec cp {} release/ \;
-          cat assets/*/SHA256SUMS.txt | sort -k2 > release/SHA256SUMS.txt
-          cat release/SHA256SUMS.txt
-
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: |
-            release/*.zip
-            release/*.tar.gz
-            release/*.apk
-            release/SHA256SUMS.txt
-          fail_on_unmatched_files: true
+          ls -l release
+          # windows 作业已用 mygo build -upload 建好草稿 Release；若它失败，
+          # 这里补建，避免其余平台的包无处可放。
+          if ! gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            gh release create "$tag" --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "$tag" --generate-notes
+          fi
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber release/*
+          # 把 Linux 与 Android 的校验和并进 Release 的 SHA256SUMS，
+          # mygo 上传的那份只覆盖 Windows 的归档与清单。
+          mkdir -p sums
+          gh release download "$tag" --repo "$GITHUB_REPOSITORY" --pattern SHA256SUMS --dir sums || true
+          cat assets/*/SHA256SUMS.txt >> sums/SHA256SUMS
+          sort -k2 -u sums/SHA256SUMS -o sums/SHA256SUMS
+          cat sums/SHA256SUMS
+          gh release upload "$tag" --repo "$GITHUB_REPOSITORY" --clobber sums/SHA256SUMS
+          echo "草稿已就绪，检查资产后发布：gh release edit $tag --draft=false --latest"

@@ -13,7 +13,11 @@ import (
 )
 
 var desktopSharing bool
-var checkDesktopRelease func(bool)
+
+// 更新由 MyGo 的签名更新插件负责。桌面端在 App.Run 之前注册这两项，其余平台为 nil：
+// 启动时安装插件，菜单与托盘里的"检查更新…"交给它。
+var startUpdates func()
+var checkUpdates func()
 var clipEnabled atomic.Bool
 var shareNotice func(string)
 var applyClip func(*session, int32, []byte)

@@ -70,8 +70,8 @@ def require_clean_worktree() -> str:
 def build_windows(scratch: Path, output: Path) -> None:
     """用 mygo build 出带图标、清单和版本信息的 exe；裸 go build 不带 PE 资源。
 
-    x64 与 arm64 各出一份压缩包，与 CI 的产物命名保持一致，
-    保证更新器按进程架构（runtime.GOARCH）能找到对应资产。
+    x64 与 arm64 各出一份压缩包，仅用于手动下载；带 MYGO_UPDATER_PRIVATE_KEY
+    构建时 mygo 还会额外签名并产出更新归档与 update-windows-<架构>.json。
     """
     for platform, arch in (("windows/amd64", "x64"), ("windows/arm64", "arm64")):
         stage = scratch / f"windows-{arch}"
@@ -94,7 +94,7 @@ def build_windows(scratch: Path, output: Path) -> None:
         with zipfile.ZipFile(
             output / f"TwinDesk-windows-{arch}.zip", "w", zipfile.ZIP_DEFLATED
         ) as archive:
-            # 压缩包内固定叫 TwinDesk.exe，更新器解包后直接替换同名文件。
+            # 压缩包内固定叫 TwinDesk.exe，方便手动下载后直接运行；签名更新走 mygo 生成的 tar.gz 归档。
             archive.write(executable, "TwinDesk.exe")
 
 

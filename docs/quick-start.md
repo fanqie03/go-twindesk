@@ -19,7 +19,7 @@ TwinDesk 让局域网设备共享键鼠。Windows 桌面端可用实体键鼠跨
 - Linux：下载对应架构的 tar.gz 并解压后运行 TwinDesk。X11 使用 XTest，Wayland 使用 uinput。默认显示跨屏辅助箭头。
 - Android：`TwinDesk-android-arm64.apk`（多数手机、平板和 TV）或 `TwinDesk-android-armv7.apk`（仅支持 32 位 ARM 的老设备）。
 
-每个 Release 附带 `SHA256SUMS.txt`，安装前建议先校验。
+每个 Release 附带 `SHA256SUMS`，安装前建议先校验。Windows 端装好之后会自己检查更新（启动后不久一次、之后每天一次），托盘菜单里的「检查更新…」可随时手动检查。
 
 Ubuntu 下载 TwinDesk-linux-amd64.tar.gz 后，在终端运行：
 

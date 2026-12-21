@@ -16,6 +16,9 @@ import (
 // 设置窗口在 Windows 与 Linux 桌面端共用：左栏是分组，右栏放该组的卡片。
 // 更新相关控件直接读写 MyGo 更新插件的偏好（updater.json），不再由应用自己维护一份，
 // 避免更新窗口与设置页各说一套。
+//
+// MyGo 的 Children 只在构建时执行一次（引擎文档写明 fn runs once），所以分组选中态、
+// 搜索过滤和右栏内容都放进 ui.DynamicOn 里重建，否则点了分组标题变了、列表和卡片还是旧的。
 type settingsPanel struct {
 	query         *ui.Signal[string]
 	section       *ui.Signal[string]
@@ -53,6 +56,19 @@ func newSettingsPanel() *settingsPanel {
 		enabled:       ui.NewSignal(mygo.Updater.Enabled()),
 	}
 	p.refresh()
+	// 两个方向的偏好都要回写插件：信号变化时写回，插件变化时 refresh 再写进信号。
+	// 只在真的不同时才写，避免 OnChange 回调把信号再写回来形成抖动。
+	// 这两个 Watch 放在这里而不是 view 里：view 可能在测试里被直接构建，此时插件没有 mygo.Use 会 panic。
+	ui.Watch(p.autoChecks.Get, func(value, _ bool) {
+		if updater.AutomaticChecks() != value {
+			updater.SetAutomaticChecks(value)
+		}
+	})
+	ui.Watch(p.autoDownloads.Get, func(value, _ bool) {
+		if updater.AutomaticDownloads() != value {
+			updater.SetAutomaticDownloads(value)
+		}
+	})
 	// 更新窗口也会改这两项偏好，检查完成后上次检查时间同样会变；
 	// 统一从插件读回，设置页不自己记账。
 	updater.OnChange(func() { mygo.RunOnMain(p.refresh) })
@@ -88,60 +104,87 @@ func openSettingsWindow() {
 func (p *settingsPanel) view() {
 	side := s.LightDark(s.Hex("#F5F6F8"), s.Hex("#161D24"))
 	pane := s.LightDark(s.Hex("#FFFFFF"), s.Hex("#1B242E"))
-	// 两个方向的偏好都要回写插件；只在真的不同时才写，避免 OnChange 回调把信号再写回来形成抖动。
-	ui.Watch(p.autoChecks.Get, func(value, _ bool) {
-		if updater.AutomaticChecks() != value {
-			updater.SetAutomaticChecks(value)
-		}
-	})
-	ui.Watch(p.autoDownloads.Get, func(value, _ bool) {
-		if updater.AutomaticDownloads() != value {
-			updater.SetAutomaticDownloads(value)
-		}
-	})
 	ui.Row().Style(s.Width(s.Fill), s.Height(s.Fill)).Children(func() {
-		ui.Column().Style(s.Width(200), s.Height(s.Fill), s.Padding(14, 12, 14, 12), s.Gap(10), s.Background(side)).Children(func() {
+		ui.Column().Style(s.Width(200), s.NoShrink(true), s.Height(s.Fill), s.Padding(14, 12, 14, 12), s.Gap(10), s.Background(side)).Children(func() {
 			ui.TextInput(p.query).Placeholder("搜索").Style(s.Width(s.Fill), s.Height(34))
-			ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
-				for _, item := range visibleSettingsSections(p.query.Get()) {
-					name := item.name
-					selected := p.section.Get() == name
-					row := s.Of(s.Width(s.Fill), s.Padding(9, 10), s.Radius(8), s.Gap(8))
-					text := s.Palette.Text
-					if selected {
-						row = s.Of(row, s.Background(s.Palette.Accent.Alpha(0.16)))
-						text = s.Palette.Accent
-					}
-					ui.Box().Style(row).Children(func() {
-						ui.Text(item.icon+"  "+name).Style(s.FontSize(14), s.TextColor(text))
-					}).OnPointer(func(e ui.PointerEvent) {
-						if e.Kind == ui.PointerPress {
-							p.section.Set(name)
-						}
-					})
-				}
-				if len(visibleSettingsSections(p.query.Get())) == 0 {
-					ui.Text("没有匹配的设置项").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted))
-				}
+			// 选中的分组与搜索过滤都在这两个信号变化时重建。
+			ui.DynamicOn(func() string { return p.section.Get() + "\x00" + p.query.Get() }, func(string) {
+				p.navList()
 			})
 		})
 		ui.Column().Style(s.Grow(1), s.Height(s.Fill), s.Padding(24, 24, 24, 24), s.Gap(18), s.Background(pane)).Children(func() {
 			ui.Row().Style(s.Width(s.Fill), s.Align(s.Center)).Children(func() {
 				ui.Text(p.section.Get).Style(s.FontSize(20), s.FontWeight(s.Bold))
 				ui.Box().Style(s.Grow(1))
-				ui.Button("✕").OnClick(func() { settingsWindow.Hide() })
+				ui.Button("✕").Label("关闭设置").OnClick(func() { settingsWindow.Hide() })
 			})
-			ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
-				switch p.section.Get() {
-				case "通用":
-					p.generalSection()
-				case "共享":
-					p.shareSection()
-				default:
-					p.updateSection()
-				}
+			ui.DynamicOn(func() settingsKey { return p.key() }, func(settingsKey) {
+				ui.ScrollView().Style(s.Width(s.Fill), s.Grow(1)).Children(func() {
+					switch p.section.Peek() {
+					case "通用":
+						p.generalSection()
+					case "共享":
+						p.shareSection()
+					default:
+						p.updateSection()
+					}
+				})
 			})
 		})
+	})
+}
+
+// settingsKey 是右栏需要重建的条件：换分组，或更新状态（开关、上次检查、当前版本、能否更新）变化。
+// 只在它们变化时重建，避免每次重绘都重排卡片。
+type settingsKey struct {
+	section  string
+	checks   bool
+	download bool
+	enabled  bool
+	last     string
+	version  string
+}
+
+func (p *settingsPanel) key() settingsKey {
+	return settingsKey{
+		section:  p.section.Get(),
+		checks:   p.autoChecks.Get(),
+		download: p.autoDownloads.Get(),
+		enabled:  p.enabled.Get(),
+		last:     p.lastCheck.Get(),
+		version:  p.version.Get(),
+	}
+}
+
+// navList 画出可见的分组；每项是真正的按钮（ButtonBase），键盘 Tab 与回车也能切换，
+// 选中项用品牌色浅底高亮，未选中时在悬停给出反馈。
+func (p *settingsPanel) navList() {
+	items := visibleSettingsSections(p.query.Peek())
+	ui.Column().Style(s.Width(s.Fill), s.Gap(4)).Children(func() {
+		for _, item := range items {
+			name, icon := item.name, item.icon
+			ui.ButtonBase().Label(name).
+				Style(
+					s.Width(s.Fill), s.Height(34), s.Padding(9, 10), s.Radius(8), s.Gap(8),
+					s.Justify(s.Start),
+					s.Dynamic(func() s.Attr {
+						if p.section.Peek() == name {
+							return s.Of(s.Background(s.Palette.Accent.Alpha(0.16)), s.TextColor(s.Palette.Accent))
+						}
+						return s.Of(s.TextColor(s.Palette.Text), s.Hover(s.Background(s.Palette.Text.Alpha(0.06))))
+					}),
+				).
+				OnClick(func() {
+					p.section.Set(name)
+					p.query.Set("")
+				}).
+				Children(func() {
+					ui.Text(icon + "  " + name).Style(s.FontSize(14))
+				})
+		}
+		if len(items) == 0 {
+			ui.Text("没有匹配的设置项").Style(s.FontSize(13), s.TextColor(s.Palette.TextMuted), s.Padding(8, 10))
+		}
 	})
 }
 
@@ -187,21 +230,21 @@ func settingRow(title, subtitle string, control func()) {
 }
 
 func (p *settingsPanel) updateSection() {
-	autoChecksHint := "每天检查一次是否有新版本；上次检查：" + p.lastCheck.Get()
-	if !p.enabled.Get() {
-		autoChecksHint = "当前版本不能自动更新：开发构建，或应用装在系统包管理器管理的目录里"
+	hint := "每天检查一次是否有新版本；上次检查：" + p.lastCheck.Peek()
+	if !p.enabled.Peek() {
+		hint = "当前版本不能自动更新：开发构建，或应用装在系统包管理器管理的目录里"
 	}
 	ui.Column().Style(settingsCard()).Children(func() {
-		settingRow("自动检查更新", autoChecksHint, func() {
-			ui.Toggle(p.autoChecks, "").Disabled(func() bool { return !p.enabled.Get() })
+		settingRow("自动检查更新", hint, func() {
+			ui.Switch(p.autoChecks, "").Label("自动检查更新").Disabled(func() bool { return !p.enabled.Get() })
 		})
 		ui.Divider()
 		settingRow("自动下载并安装", "在后台下载新版本，下次打开时生效", func() {
-			ui.Toggle(p.autoDownloads, "").Disabled(func() bool { return !p.enabled.Get() || !p.autoChecks.Get() })
+			ui.Switch(p.autoDownloads, "").Label("自动下载并安装").Disabled(func() bool { return !p.enabled.Get() || !p.autoChecks.Get() })
 		})
 		ui.Divider()
 		ui.Row().Style(s.Width(s.Fill), s.Padding(16, 16), s.Gap(16), s.Align(s.Center)).Children(func() {
-			ui.Text("当前版本 " + p.version.Get()).Style(s.FontSize(14))
+			ui.Text("当前版本 " + p.version.Peek()).Style(s.FontSize(14))
 			ui.Box().Style(s.Grow(1))
 			ui.Button("检查更新").Disabled(func() bool { return !p.enabled.Get() }).OnClick(p.checkNow)
 		})
@@ -218,7 +261,7 @@ func (p *settingsPanel) checkNow() {
 func (p *settingsPanel) generalSection() {
 	port := fmt.Sprintf("%d", 24808)
 	ui.Column().Style(settingsCard()).Children(func() {
-		settingRow("版本", mygo.App.Version(), nil)
+		settingRow("版本", p.version.Peek(), nil)
 		ui.Divider()
 		settingRow("局域网发现", "UDP "+port+"：接收端周期广播设备名，主控端据此列出同网段电脑", nil)
 		ui.Divider()

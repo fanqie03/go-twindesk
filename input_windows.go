@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-
 	"sync/atomic"
 	"syscall"
 	"unicode/utf16"
@@ -28,7 +27,19 @@ var (
 )
 
 // 不同连接各自保有网络队列，但任意时刻只有一组系统钩子可转发输入。
-var controlling atomic.Bool
+var controlling controlGate
+
+// 偶数表示本机，奇数表示远端。一次完整往返也会改变代数，避免慢一拍的
+// 其他连接使用旧的边缘命中结果，在 F12 刚返回时再次接管。
+type controlGate struct{ generation atomic.Uint64 }
+
+func (g *controlGate) Load() bool { return g.generation.Load()&1 != 0 }
+
+func (g *controlGate) acquire(observed uint64) bool {
+	return observed&1 == 0 && g.generation.CompareAndSwap(observed, observed+1)
+}
+
+func (g *controlGate) release() { g.generation.Add(1) }
 
 // LazyProc.Call 会让参数切片和坐标逃逸到堆。轮询和逐帧移动使用同步 SyscallN，
 // 指针在调用表达式内转换，Windows 返回后不再持有这些缓冲区。
@@ -48,7 +59,7 @@ func bounds() point {
 
 type capture struct {
 	out               chan<- event
-	anchor            point
+	pointer           parkedPointer
 	returning, failed bool
 }
 
@@ -61,7 +72,10 @@ func (c *capture) push(e event) {
 	}
 }
 
-func pass(n, msg, data uintptr) uintptr { v, _, _ := next.Call(0, n, msg, data); return v }
+func pass(n, msg, data uintptr) uintptr {
+	v, _, _ := syscall.SyscallN(next.Addr(), 0, n, msg, data)
+	return v
+}
 
 func keyHook(n, msg uintptr, k *struct{ vk, scan, flags uint32 }) uintptr {
 	if n != 0 || k.flags&16 != 0 {
@@ -69,6 +83,8 @@ func keyHook(n, msg uintptr, k *struct{ vk, scan, flags uint32 }) uintptr {
 	}
 	if k.vk == 0x7b {
 		active.returning = true
+		// 低级钩子在 GetMessage 内回调，唤醒所属线程，静止时也立即退出捕获。
+		user.NewProc("PostMessageW").Call(active.pointer.window, 0, 0, 0)
 		return 1
 	}
 	if !active.returning {
@@ -90,7 +106,8 @@ func mouseHook(n, msg uintptr, m *struct {
 		return 1
 	}
 	if msg == 0x200 {
-		active.push(event{motion, m.p.x - active.anchor.x, m.p.y - active.anchor.y})
+		// 放行移动以便 Windows 生成 WM_INPUT，本机指针已限制在离开点。
+		return pass(n, msg, uintptr(unsafe.Pointer(m)))
 	} else if flag, ok := mouseFlags[msg]; ok {
 		active.push(event{button, flag, int32(m.data) >> 16})
 	}
@@ -129,16 +146,25 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 			mouse = 0
 		}
 		if local != nil {
+			local.pointer.release()
 			local = nil
 			active = nil
 			move(trip.safeHome())
-			controlling.Store(false)
+			controlling.release()
 		}
 	}
 	defer reset()
 	armed := false
+	observed := controlling.generation.Load()
 	direction := edge(link.position.Load())
-	var msg [48]byte
+	var msg struct {
+		hwnd           uintptr
+		id             uint32
+		wParam, lParam uintptr
+		time           uint32
+		pos            point
+		private        uint32
+	}
 	for {
 		ok, _, messageErr := syscall.SyscallN(getMessage.Addr(), uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		if int32(ok) < 0 {
@@ -147,15 +173,32 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 		if ok == 0 || ctx.Err() != nil {
 			return nil
 		}
+		if msg.id == wmInput {
+			if local != nil && !local.returning && msg.hwnd == local.pointer.window {
+				local.readMouse(msg.lParam)
+			}
+			// 前台原始输入由 DefWindowProc 释放系统消息资源。
+			if msg.wParam == 0 {
+				defaultProc.Call(msg.hwnd, uintptr(msg.id), msg.wParam, msg.lParam)
+			}
+		}
+		// 钩子超时被系统移除时，仍由当前持有者检查 F12 的物理状态。
+		if local != nil && msg.id == 0x113 && !local.returning {
+			state, _, _ := syscall.SyscallN(keyState.Addr(), 0x7b)
+			local.returning = state&0x8000 != 0
+		}
 		if local != nil && local.failed {
 			return errors.New("输入队列已满")
+		}
+		if local != nil && local.returning {
+			trip.home = trip.manualHome(enumerateScreens())
 		}
 		select {
 		case e := <-in:
 			if e.Kind != leave && e.Kind != leaveScreen {
 				return errors.New("无效返回事件")
 			}
-			if local != nil {
+			if local != nil && !local.returning {
 				local.returning = true
 				trip.home = trip.returned(e)
 			}
@@ -173,8 +216,12 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 			}
 			continue
 		}
-		if controlling.Load() {
+		generation := controlling.generation.Load()
+		if generation != observed {
+			observed = generation
 			armed = false
+		}
+		if observed&1 != 0 {
 			continue
 		}
 		// 只在本地控制时采用新布局，保证一次跨屏往返使用同一条边。
@@ -187,14 +234,16 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 			continue
 		}
 		candidate, hit := displays.crossingAt(p, direction, &armed)
-		if !hit || !idleKeys() || !controlling.CompareAndSwap(false, true) {
+		if !hit || !idleKeys() || !controlling.acquire(observed) {
 			continue
 		}
 		armed = false
 		trip = candidate
-		local = &capture{out: out, anchor: trip.anchor}
+		local = &capture{out: out}
 		active = local
-		move(local.anchor)
+		if err := local.pointer.park(trip.home); err != nil {
+			return err
+		}
 		mouse, _, err = hook.Call(14, mouseCB, 0, 0)
 		if mouse == 0 {
 			return err

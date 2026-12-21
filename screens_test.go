@@ -10,7 +10,55 @@ import (
 	"slices"
 	"testing"
 	"time"
+	"unsafe"
 )
+
+func TestParkedMouseInput(t *testing.T) {
+	defer physicalCoordinates()()
+	var mouse rawMouse
+	if unsafe.Sizeof(mouse) != 48 || unsafe.Offsetof(mouse.delta) != 36 {
+		t.Fatal("RAWMOUSE 布局错误")
+	}
+	out := make(chan event, 3)
+	c := capture{out: out}
+	// 验证真实的消息窗口和注册生命周期，测试期间不限制桌面光标。
+	for range 2 {
+		if err := c.pointer.listen(); err != nil {
+			t.Fatal(err)
+		}
+		window := c.pointer.window
+		c.pointer.release()
+		if alive, _, _ := user.NewProc("IsWindow").Call(window); alive != 0 {
+			t.Fatal("原始输入窗口未释放")
+		}
+	}
+	c.forwardMouse(rawMouse{})
+	c.forwardMouse(rawMouse{delta: point{12, -3}})
+	c.forwardMouse(rawMouse{delta: point{-5, 7}})
+	if len(out) != 2 || <-out != (event{motion, 12, -3}) || <-out != (event{motion, -5, 7}) {
+		t.Fatal("边缘向外移动和折返应独立于本机光标坐标")
+	}
+}
+
+func TestCrossingKeepsExitPixel(t *testing.T) {
+	local := screens{{1, 0, 0, 1920, 1080, 100}}
+	remote := screens{{2, 0, 0, 1280, 720, 100}}
+	var link displayLink
+	link.local.Store(&local)
+	link.remote.Store(&remote)
+	for d := right; d <= top; d++ {
+		link.route.Store(newRoute(&local, &remote, centered(local, remote, d), true))
+		pos := d.inset(local[0], 123, 0)
+		armed := true
+		trip, ok := link.crossingAt(pos, d, &armed)
+		if !ok || trip.home != pos || trip.returned(event{Kind: leave}) != pos {
+			t.Fatalf("方向 %d 未保留离开位置 %v: %+v", d, pos, trip)
+		}
+		if trip.returned(event{leaveScreen, 22, 33}) != (point{22, 33}) {
+			t.Fatal("正常返回应按副屏离开位置映射")
+		}
+	}
+}
 
 func TestQueuedDrag(t *testing.T) {
 	local := screens{{1, 0, 0, 1920, 1080, 100}}
@@ -73,7 +121,7 @@ func TestMonitorPassages(t *testing.T) {
 	}
 	for _, y := range []int32{360, 899, 900, 1439} {
 		trip, ok := l.crossingAt(point{-1920, y}, left, &armed)
-		if !ok || trip.entry != (event{enterScreen, 1911, y - 900}) || trip.anchor != (point{-960, 900}) {
+		if !ok || trip.entry != (event{enterScreen, 1911, y - 900}) || trip.home != (point{-1920, y}) {
 			t.Fatalf("进入 %d: %+v", y, trip)
 		}
 		back, ok := returnThrough(passages(b, a, point{3840, -900}, false), point{1911, y - 900}, point{1924, y - 900})
@@ -248,5 +296,35 @@ func TestDisplayTransfer(t *testing.T) {
 		}
 	default:
 		t.Fatal("未收到输入")
+	}
+}
+
+func TestMultiPeerManualReturn(t *testing.T) {
+	var gate controlGate
+	stale := gate.generation.Load()
+	if !gate.acquire(stale) || !gate.Load() || gate.acquire(stale) {
+		t.Fatal("只能有一台对端持有控制权")
+	}
+	gate.release()
+	if gate.Load() || gate.acquire(stale) {
+		t.Fatal("返回后另一台对端不能复用旧的边缘命中")
+	}
+	if !gate.acquire(gate.generation.Load()) {
+		t.Fatal("重新移动后应能再次跨屏")
+	}
+	gate.release()
+	list := screens{{1, 0, 0, 1920, 1080, 100}, {2, -1280, 0, 1280, 720, 100}}
+	for _, home := range []point{{0, 0}, {1919, 1079}, {-1280, 719}} {
+		trip := crossing{home: home}
+		dest := trip.manualHome(list)
+		m, _ := list.at(home)
+		if m.clip(dest) != dest {
+			t.Fatal("F12 落点离开原屏")
+		}
+		for d := right; d <= top; d++ {
+			if d.distance(dest.sub(m.origin()), m.size()) <= 6 {
+				t.Fatalf("F12 落点仍会触发跨屏: %v", dest)
+			}
+		}
 	}
 }

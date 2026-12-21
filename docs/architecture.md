@@ -7,13 +7,13 @@ permalink: /architecture.html
 
 ## 组件分层
 
-平台输入与窗口能力隔离在平台文件中，协议和状态管理由通用 Go 代码实现。MyGo 提供桌面和 Android 窗口；Android 无障碍服务作为原生资源打包。Windows 桌面端可用实体键鼠跨屏，Linux 桌面端使用触控板控制对端，接收端经 uinput 注入输入，支持 X11 和 Wayland 会话。Linux 暂无全局实体键鼠捕获和跨屏边缘切换。
+平台输入与窗口能力隔离在平台文件中，协议和状态管理由通用 Go 代码实现。MyGo 提供桌面和 Android 窗口；Android 无障碍服务作为原生资源打包。Windows 桌面端可用实体键鼠跨屏，Linux 桌面端使用触控板控制对端，X11 接收端优先使用 XTest，Wayland 或 XTest 不可用时使用 uinput。Linux 被控端按进入方向和沿边位置定位，向入口外移动时发送 leave 交还控制。Linux 主控端仅支持触控板。
 
 | 区域 | 关键文件 | 职责 |
 | --- | --- | --- |
 | 界面 | main_windows.go、window_proc_windows.go、window_view_windows.go、tray_windows.go、paint_windows.go、companion.go | Windows 窗口与托盘、Android 触控板和移动 UI |
 | 输入 | input_windows.go、input_android.go | 捕获、注入输入和 Android 服务桥接 |
-| Linux 输入 | input_linux.go | uinput 虚拟键鼠接收；需要 /dev/uinput 权限 |
+| Linux 输入 | input_linux.go、xtest_linux.go | 动态加载 XTest，必要时通过 pkexec 配置 uinput |
 | 屏幕 | screens.go、arrangement.go、crossing.go、display_link.go、board_windows.go | 显示器发现、排列、边界通道和坐标映射 |
 | 会话 | link.go、protocol.go、transfer.go、receiver.go、discovery.go、trust.go | TLS、配对、发现、信任和重连 |
 | 共享 | sharing.go、sharing_desktop.go | 剪贴板同步和文件传输 |

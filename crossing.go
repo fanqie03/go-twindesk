@@ -4,10 +4,10 @@ package main
 
 // 旧协议只支持主屏和比例坐标，仍须避开主屏与本机扩展屏之间的接缝。
 type crossing struct {
-	home, anchor point
-	entry        event
-	placement    event
-	side         edge
+	home      point
+	entry     event
+	placement event
+	side      edge
 }
 
 func (l *displayLink) crossingAt(pos point, d edge, armed *bool) (crossing, bool) {
@@ -32,7 +32,7 @@ func (l *displayLink) crossingAt(pos point, d edge, armed *bool) (crossing, bool
 			return crossing{}, false
 		}
 		ratio := d.ratio(pos, size)
-		return crossing{home: d.position(ratio, 24, size), anchor: point{size.x / 2, size.y / 2}, entry: event{enter, ratio, int32(d)}, side: d}, true
+		return crossing{home: pos, entry: event{enter, ratio, int32(d)}, side: d}, true
 	}
 	r := l.route.Load()
 	if r == nil || r.local != l.local.Load() || r.remote != l.remote.Load() {
@@ -58,7 +58,7 @@ func (l *displayLink) crossingAt(pos point, d edge, armed *bool) (crossing, bool
 				kind = placeWhole
 			}
 			return crossing{
-				home: p.side.inset(p.from, along, 24), anchor: p.from.center(), side: p.side,
+				home: pos, side: p.side,
 				entry:     event{enterScreen, dest.x, dest.y},
 				placement: event{kind, r.offset.x, r.offset.y},
 			}, true
@@ -88,4 +88,14 @@ func (c crossing) safeHome() point {
 		return list[0].center()
 	}
 	return c.home
+}
+
+// F12 是主动收回，停在原屏内部，避免角落处另一个方向也命中切换边。
+func (c crossing) manualHome(list screens) point {
+	m, ok := list.at(c.home)
+	if !ok {
+		return c.home
+	}
+	dx, dy := min(int32(24), (m.W-1)/2), min(int32(24), (m.H-1)/2)
+	return point{clamp(c.home.x, m.X+dx, m.X+m.W-1-dx), clamp(c.home.y, m.Y+dy, m.Y+m.H-1-dy)}
 }

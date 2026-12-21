@@ -4,11 +4,13 @@ package main
 
 import (
 	"context"
+	_ "embed"
 	"encoding/binary"
 	"errors"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"strings"
 	"syscall"
 	"time"
@@ -22,6 +24,8 @@ const (
 	uiSetEvbit   = 0x40045564
 	uiSetKeybit  = 0x40045565
 	uiSetRelbit  = 0x40045566
+	uiSetAbsbit  = 0x40045567
+	uiEvAbs      = 3
 	uiDevCreate  = 0x5501
 	uiDevDestroy = 0x5502
 	uiEvSyn      = 0
@@ -57,7 +61,9 @@ func linuxKey(vk int32) uint16 {
 		return uint16(2 + vk - 0x31)
 	case vk == 0x30:
 		return 11
-	case vk >= 0x70 && vk <= 0x7b:
+	case vk == 0x7a || vk == 0x7b:
+		return uint16(87 + vk - 0x7a)
+	case vk >= 0x70 && vk <= 0x79:
 		return uint16(59 + vk - 0x70)
 	}
 	switch vk {
@@ -137,7 +143,7 @@ func linuxKey(vk int32) uint16 {
 	return 0
 }
 
-// uinput 只接收按键码，没有跨桌面的“输入 Unicode”接口；ASCII 文本按常见 US 键位
+// 两个后端都只接收按键码，没有跨桌面的“输入 Unicode”接口；ASCII 文本按常见 US 键位
 // 转成按键事件，其他字符由桌面触控板的按键发送能力处理。
 func linuxRune(r rune) (uint16, bool, bool) {
 	if r >= 'a' && r <= 'z' {
@@ -161,7 +167,80 @@ func linuxRune(r rune) (uint16, bool, bool) {
 	return code, true, ok
 }
 
-func uinput() (*os.File, error) {
+// 两个后端共用 evdev 键码和释放逻辑，在 SYN_REPORT 时提交输入。
+type linuxInput interface {
+	write(typ, code uint16, value int32) error
+	close()
+	desktop() point
+	position(last point) point
+	moveTo(pos, size point) error
+}
+
+type virtualInput struct {
+	*os.File
+	absolute *os.File
+}
+
+// Wayland 不公开全局光标位置。实体跨屏使用独立的绝对坐标设备，
+// 让合成器和返回边界使用同一坐标；触控板继续走原来的相对设备。
+func (f virtualInput) desktop() point {
+	ds := mygo.Screen.Displays()
+	if len(ds) == 0 {
+		return point{1919, 1079}
+	}
+	area := ds[0].Bounds
+	x, y, r, b := area.X, area.Y, area.X+area.Width, area.Y+area.Height
+	for _, d := range ds[1:] {
+		a := d.Bounds
+		x, y = min(x, a.X), min(y, a.Y)
+		r, b = max(r, a.X+a.Width), max(b, a.Y+a.Height)
+	}
+	return point{max(1, int32(r-x)-1), max(1, int32(b-y)-1)}
+}
+func (f virtualInput) position(last point) point { return last }
+func (f virtualInput) moveTo(pos, size point) error {
+	// 两种 Linux 目标架构的 input_event 都是 24 字节。时间戳留零，由内核
+	// 填入当前时间。两轴与 SYN_REPORT 一次提交，避免逐事件反射编码和系统调用。
+	var frame [3 * 24]byte
+	for axis, value := range [2]int32{proportional(pos.x, size.x), proportional(pos.y, size.y)} {
+		offset := axis*24 + 16
+		binary.LittleEndian.PutUint16(frame[offset:], uiEvAbs)
+		binary.LittleEndian.PutUint16(frame[offset+2:], uint16(axis))
+		binary.LittleEndian.PutUint32(frame[offset+4:], uint32(value))
+	}
+	// 最后一个全零事件即 EV_SYN / SYN_REPORT。
+	_, err := f.absolute.Write(frame[:])
+	return err
+}
+
+func (f virtualInput) close() {
+	for _, file := range []*os.File{f.absolute, f.File} {
+		syscall.Syscall(syscall.SYS_IOCTL, file.Fd(), uiDevDestroy, 0)
+		file.Close()
+	}
+}
+
+func openLinuxInput() (linuxInput, error) {
+	// Wayland 下的 DISPLAY 可能指向 XWayland，无法控制原生 Wayland 窗口。
+	if os.Getenv("DISPLAY") != "" && os.Getenv("WAYLAND_DISPLAY") == "" && os.Getenv("XDG_SESSION_TYPE") != "wayland" {
+		if x := openXTest(); x != nil {
+			return x, nil
+		}
+	}
+
+	relative, err := createVirtual(false)
+	if err != nil {
+		return nil, err
+	}
+	absolute, err := createVirtual(true)
+	if err != nil {
+		relative.Close()
+		return nil, err
+	}
+	return virtualInput{relative, absolute}, nil
+}
+
+func createVirtual(absolute bool) (*os.File, error) {
 	f, err := os.OpenFile("/dev/uinput", os.O_WRONLY|syscall.O_NONBLOCK, 0)
 	if err != nil {
 		return nil, fmt.Errorf("打开 /dev/uinput 失败（请启用 uinput 并配置用户权限；见 Linux 使用说明）: %w", err)
@@ -172,18 +251,34 @@ func uinput() (*os.File, error) {
 			f.Close()
 		}
 	}()
-	for _, op := range [][2]uintptr{{uiSetEvbit, uiEvKey}, {uiSetEvbit, uiEvRel}, {uiSetKeybit, uiBtnLeft}, {uiSetKeybit, uiBtnRight}, {uiSetKeybit, uiBtnMiddle}, {uiSetKeybit, uiBtnSide}, {uiSetKeybit, uiBtnExtra}, {uiSetRelbit, uiRelX}, {uiSetRelbit, uiRelY}, {uiSetRelbit, uiRelWheel}, {uiSetRelbit, uiRelHWheel}} {
+	ops := [][2]uintptr{{uiSetEvbit, uiEvKey}, {uiSetKeybit, uiBtnLeft}, {uiSetKeybit, uiBtnRight}, {uiSetKeybit, uiBtnMiddle}}
+	if absolute {
+		ops = append(ops, [2]uintptr{uiSetEvbit, uiEvAbs}, [2]uintptr{uiSetAbsbit, 0}, [2]uintptr{uiSetAbsbit, 1})
+	} else {
+		ops = append(ops, [2]uintptr{uiSetEvbit, uiEvRel}, [2]uintptr{uiSetKeybit, uiBtnSide}, [2]uintptr{uiSetKeybit, uiBtnExtra})
+		for _, axis := range []uintptr{uiRelX, uiRelY, uiRelWheel, uiRelHWheel} {
+			ops = append(ops, [2]uintptr{uiSetRelbit, axis})
+		}
+		for code := uintptr(1); code <= 255; code++ {
+			if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uiSetKeybit, code); errno != 0 {
+				return nil, errno
+			}
+		}
+	}
+	for _, op := range ops {
 		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), op[0], op[1]); errno != 0 {
 			return nil, errno
 		}
 	}
-	for code := uintptr(1); code <= 255; code++ {
-		if _, _, errno := syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uiSetKeybit, code); errno != 0 {
-			return nil, errno
-		}
-	}
 	var desc [1116]byte // struct uinput_user_dev: 80-byte name followed by eight uint32 and 64×4 int32.
-	copy(desc[:80], []byte("Go TwinDesk virtual keyboard and mouse"))
+	if absolute {
+		copy(desc[:80], "Go TwinDesk absolute pointer")
+		// uinput_user_dev 的 absmax[ABS_X/Y] 紧跟 80 字节名称、input_id 和 ff_effects_max。
+		binary.LittleEndian.PutUint32(desc[92:96], 65535)
+		binary.LittleEndian.PutUint32(desc[96:100], 65535)
+	} else {
+		copy(desc[:80], "Go TwinDesk virtual keyboard and mouse")
+	}
 	binary.LittleEndian.PutUint16(desc[80:82], 0x03) // BUS_USB
 	binary.LittleEndian.PutUint16(desc[82:84], 0x1d6b)
 	binary.LittleEndian.PutUint16(desc[84:86], 0x0104)
@@ -308,95 +403,201 @@ func receiverControls(p *panel) {
 		}
 		return p.localAddress.Get()
 	}).Style(s.FontSize(16))
-	ui.Button("作为被控设备等待连接").Style(s.Height(46)).OnClick(func() {
-		p.busy.Set(true)
+	c := ui.Current()
+	ctx, cancel := context.WithCancel(context.Background())
+	ui.OnCleanup(cancel)
+	needsAccess := ui.NewSignal(false)
+	showCursor := ui.NewSignal(true)
+	disabled := func() bool { return p.connecting.Get() || p.sessionActive.Get() }
+	start := func(authorize bool) {
+		if disabled() {
+			return
+		}
+		// busy 会卸载整个桌面面板，权限检查期间只锁定连接入口。
+		p.connecting.Set(true)
+		p.status.Set("正在检查键鼠输入权限…")
+		if authorize {
+			p.status.Set("请在系统授权窗口中确认配置虚拟键鼠权限")
+		}
 		go func() {
-			f, err := uinput()
-			if err != nil {
-				mygo.RunOnMain(func() { p.busy.Set(false); p.status.Set(err.Error()) })
-				return
-			}
-			syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uiDevDestroy, 0)
-			f.Close()
-			mygo.RunOnMain(func() {
-				p.busy.Set(false)
+			name, fixable, err := prepareLinuxInput(ctx, authorize)
+			c.Post(func() {
+				if ctx.Err() != nil {
+					return
+				}
+				p.connecting.Set(false)
+				needsAccess.Set(fixable)
+				if err != nil {
+					p.status.Set(err.Error())
+					return
+				}
+				withCursor := showCursor.Peek()
 				p.start("", func(ctx context.Context, in <-chan event, out chan<- event) error {
+					device, err := openLinuxInput()
+					if err != nil {
+						return err
+					}
+					defer device.close()
+					var marker *cursorPainter
+					info := name
+					if withCursor {
+						window, err := newCursorMarker()
+						if err != nil {
+							info += " · 辅助光标不可用（" + err.Error() + "）"
+						} else {
+							marker = startCursorPainter(window)
+							defer marker.close()
+							info += " · 辅助光标已启用"
+						}
+					}
 					mygo.RunOnMain(func() {
 						p.ready.Set(true)
-						p.connected.Set("主控设备已连接")
+						p.connected.Set("主控设备已连接 · " + info)
 						p.status.Set("已连接主控机")
 					})
 					defer mygo.RunOnMain(func() { p.ready.Set(false); p.connected.Set("暂无连接") })
-					return linuxReceive(ctx, in, out)
+					return linuxReceive(ctx, in, out, device, marker)
 				})
-				p.status.Set("等待主控机连接")
+				p.connected.Set("输入方式 · " + name)
 			})
 		}()
-	}).Disabled(func() bool { return p.busy.Get() || p.sessionActive.Get() })
-	ui.Text("Linux 通过 /dev/uinput 注入键鼠，X11 与 Wayland 均可接收。字符输入使用常见 US 键位映射；非 ASCII 字符暂不支持。")
+	}
+	ui.Checkbox(showCursor, "跨屏时显示辅助光标").Disabled(disabled)
+	ui.Button("作为被控设备等待连接").Style(s.Height(46)).OnClick(func() { start(false) }).Disabled(disabled)
+	ui.Show(needsAccess.Get, func() {
+		ui.Text("需要管理员授权，将当前用户加入 uinput 组以模拟键鼠输入。")
+		ui.PrimaryButton("一键授权并重试").Style(s.Height(42)).OnClick(func() { start(true) }).Disabled(disabled)
+	})
+	ui.Text("X11 优先使用 XTest，Wayland 使用 uinput。文本输入支持 US 键位的 ASCII 字符。")
 }
 
-func linuxReceive(ctx context.Context, in <-chan event, out chan<- event) error {
-	f, err := uinput()
-	if err != nil {
-		return err
+// 内嵌随包脚本，避免以管理员身份执行解压目录中可能被替换的文件。
+//
+//go:embed scripts/setup-linux-uinput.sh
+var setupLinuxInput string
+
+func prepareLinuxInput(ctx context.Context, authorize bool) (string, bool, error) {
+	if authorize {
+		script := strings.ReplaceAll(setupLinuxInput, "\r\n", "\n")
+		err := exec.CommandContext(ctx, "/usr/bin/pkexec", "/bin/sh", "-c", script).Run()
+		if err != nil {
+			var exit *exec.ExitError
+			if errors.As(err, &exit) && exit.ExitCode() == 126 {
+				return "", true, errors.New("已取消授权，可重新尝试")
+			}
+			return "", true, errors.New("系统授权失败，请检查 pkexec 或在解压目录运行 sudo sh ./setup-linux-uinput.sh 后重新登录")
+		}
 	}
-	defer func() { syscall.Syscall(syscall.SYS_IOCTL, f.Fd(), uiDevDestroy, 0); f.Close() }()
+	// 等待连接时不持有虚拟设备，配对通过后为每次会话重新打开。
+	device, err := openLinuxInput()
+	if err != nil {
+		if errors.Is(err, os.ErrPermission) || errors.Is(err, os.ErrNotExist) || errors.Is(err, syscall.ENODEV) {
+			if authorize && errors.Is(err, os.ErrPermission) {
+				return "", false, errors.New("权限已配置，请注销桌面并重新登录后再试")
+			}
+			return "", true, errors.New("无法访问 /dev/uinput，请点击「一键授权并重试」")
+		}
+		return "", false, fmt.Errorf("初始化键鼠失败：%w", err)
+	}
+	device.close()
+	if _, ok := device.(*xTestInput); ok {
+		return "XTest", false, nil
+	}
+	return "uinput", false, nil
+}
+
+func linuxReceive(ctx context.Context, in <-chan event, out chan<- event, device linuxInput, marker *cursorPainter) error {
+	write := device.write
 	held := make(map[uint16]bool)
 	releaseAll := func() error {
 		for code := range held {
-			if err := writeLinuxEvent(f, uiEvKey, code, 0); err != nil {
+			if err := write(uiEvKey, code, 0); err != nil {
 				return err
 			}
 			delete(held, code)
 		}
-		for _, code := range []uint16{uiBtnLeft, uiBtnRight, uiBtnMiddle, uiBtnSide, uiBtnExtra} {
-			if err := writeLinuxEvent(f, uiEvKey, code, 0); err != nil {
-				return err
-			}
-		}
-		return writeLinuxEvent(f, uiEvSyn, uiSynReport, 0)
+		return write(uiEvSyn, uiSynReport, 0)
 	}
-	defer func() {
-		for code := range held {
-			writeLinuxEvent(f, uiEvKey, code, 0)
+	// XTest 与本地桌面共享按键状态，只释放本次远端实际按下的键。
+	defer releaseAll()
+	defer marker.hide()
+	var enabled, touchpad bool
+	var entry edge
+	var pos, size point
+	setPosition := func(next point) error {
+		if err := device.moveTo(next, size); err != nil {
+			return err
 		}
-		for _, code := range []uint16{uiBtnLeft, uiBtnRight, uiBtnMiddle, uiBtnSide, uiBtnExtra} {
-			writeLinuxEvent(f, uiEvKey, code, 0)
-		}
-	}()
-	var enabled bool
-	write := func(typ, code uint16, value int32) error { return writeLinuxEvent(f, typ, code, value) }
-	tick := time.NewTicker(time.Second / 60)
-	defer tick.Stop()
+		pos = next
+		marker.show(pos, size)
+		return nil
+	}
 	for {
 		select {
 		case <-ctx.Done():
 			return nil
-		case <-tick.C:
 		case e, ok := <-in:
 			if !ok {
 				return errors.New("输入通道已关闭")
 			}
 			switch e.Kind {
 			case enter:
+				marker.hide()
+				touchpad = e.B == padMode
+				if !touchpad {
+					entry = edge(e.B).opposite()
+					if !entry.valid() {
+						return errors.New("无效屏幕方向")
+					}
+					size = device.desktop()
+					if size.x < 1 || size.y < 1 {
+						return errors.New("无法读取桌面尺寸")
+					}
+					start := entry.position(e.A, min(int32(8), size.x/2, size.y/2), size)
+					if err := setPosition(start); err != nil {
+						return err
+					}
+				}
 				enabled = true
 			case leave:
+				marker.hide()
 				enabled = false
 				if err := releaseAll(); err != nil {
 					return err
 				}
 			case motion:
-				if enabled {
-					if err := write(uiEvRel, uiRelX, e.A); err != nil {
+				if !enabled {
+					continue
+				}
+				// 逐条注入物理位移，保留悬停、拖动与折返轨迹。只有辅助箭头可以跳过过时的绘制请求。
+				if !touchpad {
+					pos = device.position(pos)
+					dest := pos.add(point{clamp(e.A, -65536, 65536), clamp(e.B, -65536, 65536)})
+					distance := entry.distance(dest, size)
+					if len(held) == 0 && distance <= 0 && distance < entry.distance(pos, size) {
+						enabled = false
+						marker.hide()
+						select {
+						case out <- event{leave, entry.ratio(dest, size), 0}:
+						case <-ctx.Done():
+							return nil
+						}
+						continue
+					}
+					next := point{clamp(dest.x, 0, size.x), clamp(dest.y, 0, size.y)}
+					if err := setPosition(next); err != nil {
 						return err
 					}
-					if err := write(uiEvRel, uiRelY, e.B); err != nil {
-						return err
-					}
-					if err := write(uiEvSyn, uiSynReport, 0); err != nil {
-						return err
-					}
+					continue
+				}
+				if err := write(uiEvRel, uiRelX, e.A); err != nil {
+					return err
+				}
+				if err := write(uiEvRel, uiRelY, e.B); err != nil {
+					return err
+				}
+				if err := write(uiEvSyn, uiSynReport, 0); err != nil {
+					return err
 				}
 			case button, key:
 				if !enabled {
@@ -408,9 +609,6 @@ func linuxReceive(ctx context.Context, in <-chan event, out chan<- event) error 
 					code = linuxKey(e.A)
 					if code == 0 {
 						continue
-					}
-					if e.B&2 != 0 {
-						value = 0
 					}
 				} else {
 					switch e.A {
@@ -425,20 +623,16 @@ func linuxReceive(ctx context.Context, in <-chan event, out chan<- event) error 
 						if e.B == 2 {
 							code = uiBtnExtra
 						}
-					case 2048:
+					case 2048, 4096:
+						axis := uint16(uiRelWheel)
+						if e.A == 4096 {
+							axis = uiRelHWheel
+						}
 						delta := e.B / 120
 						if delta == 0 {
 							delta = e.B
 						}
-						if err := write(uiEvRel, uiRelWheel, delta); err != nil {
-							return err
-						}
-						if err := write(uiEvSyn, uiSynReport, 0); err != nil {
-							return err
-						}
-						continue
-					case 4096:
-						if err := write(uiEvRel, uiRelHWheel, e.B); err != nil {
+						if err := write(uiEvRel, axis, delta); err != nil {
 							return err
 						}
 						if err := write(uiEvSyn, uiSynReport, 0); err != nil {
@@ -448,9 +642,9 @@ func linuxReceive(ctx context.Context, in <-chan event, out chan<- event) error 
 					default:
 						continue
 					}
-					if e.A == 4 || e.A == 16 || e.A == 64 || e.A == 256 {
-						value = 0
-					}
+				}
+				if up, paired := releaseFor(e); paired && up == e {
+					value = 0
 				}
 				if err := write(uiEvKey, code, value); err != nil {
 					return err
@@ -471,6 +665,7 @@ func linuxReceive(ctx context.Context, in <-chan event, out chan<- event) error 
 				if !ok {
 					continue
 				}
+				shifted = shifted && !held[42]
 				if shifted {
 					if err := write(uiEvKey, 42, 1); err != nil {
 						return err
@@ -508,7 +703,7 @@ func linuxReceive(ctx context.Context, in <-chan event, out chan<- event) error 
 	}
 }
 
-func writeLinuxEvent(f *os.File, typ, code uint16, value int32) error {
+func (f virtualInput) write(typ, code uint16, value int32) error {
 	now := time.Now()
 	e := inputEventLinux{Sec: now.Unix(), Usec: int64(now.Nanosecond() / 1000), Type: typ, Code: code, Value: value}
 	return binary.Write(f, binary.LittleEndian, &e)

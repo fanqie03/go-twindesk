@@ -36,7 +36,7 @@ mygo build -platform linux/amd64 --skip-installer -o dist
 {% endraw %}
 ~~~
 
-Linux 版可以通过触控板连接其他 TwinDesk 设备，也可以作为接收端。接收端权限由包内 setup-linux-uinput.sh 一次配置：内核加载 uinput，建立独立 uinput 组并授权该组写 /dev/uinput。不授予读取 /dev/input 的权限。此后注销并重新登录，普通用户即可启动 TwinDesk，不需 sudo。输入注入由内核 uinput 虚拟设备完成，因此 X11 与 Wayland 均可接收。当前 Linux 版本不捕获本机实体键鼠，也没有桌面边缘跨屏控制。文本输入使用 US 键位映射，非 ASCII 字符暂不支持。
+Linux 版可以通过触控板连接其他 TwinDesk 设备，也可以作为接收端。X11 优先动态加载 libXtst.so.6。Wayland 或 XTest 不可用时使用 uinput，可由 pkexec 执行内嵌的 setup-linux-uinput.sh 配置权限，也可手动运行包内脚本。内核加载 uinput，建立独立 uinput 组并授权该组写 /dev/uinput。不授予读取 /dev/input 的权限。若当前会话未能通过 setfacl 取得权限，需注销并重新登录。Linux 被控端支持从入口边缘返回 Windows，主控端仅支持触控板。文本输入使用 US 键位映射，非 ASCII 字符暂不支持。
 
 ## Android
 

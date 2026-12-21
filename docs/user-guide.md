@@ -28,15 +28,15 @@ Windows 主控最多同时连接四台设备。连接时选择空闲位置；已
 
 ## Linux 桌面
 
-Linux amd64 与 arm64 版本使用 MyGo 桌面窗口。可输入对端 IPv4 地址，用触控板控制已配对设备；也可选择「作为被控设备等待连接」，接收端通过 /dev/uinput 注入键鼠，因此 X11 与 Wayland 会话都可使用。
+Linux amd64 与 arm64 版本使用 MyGo 桌面窗口。可输入对端 IPv4 地址，用触控板控制已配对设备；也可选择「作为被控设备等待连接」。X11 下如果系统提供 libXtst.so.6 和 XTEST 扩展，即可直接接收键鼠。
 
-接收端需要内核启用 uinput 模块。Linux 压缩包附带 setup-linux-uinput.sh，Debian/Kali/Ubuntu 可用以下命令配置一次权限：
+Wayland 会话或 XTest 不可用时，程序会尝试使用 /dev/uinput。若缺少权限，点击「一键授权并重试」，在系统授权窗口确认。程序通过 pkexec 加载 uinput 模块并把当前用户加入专用组，然后自动重试。若系统缺少 pkexec 或图形授权代理，可在解压目录运行以下命令。
 
 ~~~bash
-sudo ./setup-linux-uinput.sh "$USER"
+sudo sh ./setup-linux-uinput.sh "$USER"
 ~~~
 
-脚本只给 /dev/uinput 写权限，不给程序读取 /dev/input 实体键盘的权限。注销并重新登录后生效；之后 TwinDesk 可直接从桌面菜单或终端启动，不需要 sudo。Linux 暂不捕获本机实体键鼠，也不支持屏幕排列和跨屏边缘切换；字符输入使用 US 键位映射，非 ASCII 字符暂不支持。
+脚本只给 /dev/uinput 写权限，不给程序读取 /dev/input 实体键盘的权限。有 setfacl 时会尝试为当前会话立即授权；若仍提示权限不足，请注销桌面并重新登录。从 Windows 移入 Linux 后，松开按键和鼠标按钮，向进入时的边缘外移动即可返回。也可在 Windows 主控端按 F12。默认勾选「跨屏时显示辅助光标」，从 Windows 移入时会显示青色箭头，返回或断开后自动隐藏。箭头异步跟随最新位置，鼠标事件逐条处理。该功能需要 X11 或 XWayland 及 XShape 1.1，连接状态会显示启用结果。如果桌面已正常显示原生光标，可在等待连接前取消勾选。Linux 主控端仅支持触控板，字符输入使用 US 键位映射，非 ASCII 字符暂不支持。
 
 ## Android 手机、平板与 TV
 

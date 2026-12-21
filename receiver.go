@@ -9,22 +9,6 @@ import (
 	"unicode/utf8"
 )
 
-func releaseFor(e event) (event, bool) {
-	if e.Kind == key {
-		e.B |= 2
-		return e, true
-	}
-	switch e.A {
-	case 2, 8, 32, 128:
-		e.A *= 2
-	case 4, 16, 64, 256:
-	// 已是释放事件，重复处理仍返回相同结果。
-	default:
-		return event{}, false
-	}
-	return e, true
-}
-
 func receive(ctx context.Context, in <-chan event, out chan<- event) error {
 	defer physicalCoordinates()()
 	displays := displayContext(ctx)

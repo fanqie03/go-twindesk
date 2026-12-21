@@ -30,13 +30,15 @@ var (
 // 不同连接各自保有网络队列，但任意时刻只有一组系统钩子可转发输入。
 var controlling atomic.Bool
 
+// LazyProc.Call 会让参数切片和坐标逃逸到堆。轮询和逐帧移动使用同步 SyscallN，
+// 指针在调用表达式内转换，Windows 返回后不再持有这些缓冲区。
 func cursor() (point, bool) {
 	var p point
-	ok, _, _ := getPos.Call(uintptr(unsafe.Pointer(&p)))
+	ok, _, _ := syscall.SyscallN(getPos.Addr(), uintptr(unsafe.Pointer(&p)))
 	return p, ok != 0
 }
 
-func move(p point) { setPos.Call(uintptr(p.x), uintptr(p.y)) }
+func move(p point) { syscall.SyscallN(setPos.Addr(), uintptr(p.x), uintptr(p.y)) }
 
 func bounds() point {
 	w, _, _ := metric.Call(0)
@@ -97,7 +99,7 @@ func mouseHook(n, msg uintptr, m *struct {
 
 func idleKeys() bool {
 	for i := uintptr(1); i < 256; i++ {
-		state, _, _ := keyState.Call(i)
+		state, _, _ := syscall.SyscallN(keyState.Addr(), i)
 		if state&0x8000 != 0 {
 			return false
 		}
@@ -138,9 +140,9 @@ func control(ctx context.Context, link *session, in <-chan event, out chan<- eve
 	direction := edge(link.position.Load())
 	var msg [48]byte
 	for {
-		ok, _, err := getMessage.Call(uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
+		ok, _, messageErr := syscall.SyscallN(getMessage.Addr(), uintptr(unsafe.Pointer(&msg)), 0, 0, 0)
 		if int32(ok) < 0 {
-			return err
+			return messageErr
 		}
 		if ok == 0 || ctx.Err() != nil {
 			return nil

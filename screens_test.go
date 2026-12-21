@@ -12,6 +12,50 @@ import (
 	"time"
 )
 
+func TestQueuedDrag(t *testing.T) {
+	local := screens{{1, 0, 0, 1920, 1080, 100}}
+	target := pointerTarget{layout: local, activeRoute: newRoute(&local, &local, point{-1920, 0}, false)}
+	in := make(chan event, 64)
+	var positions []point
+	set := func(p point) { positions = append(positions, p) }
+	// 模拟接收端短暂停顿，拖动时先撞到左边界、折返，再松开按键。
+	for range 10 {
+		in <- event{motion, -2, 0}
+	}
+	in <- event{motion, 8, 0}
+	up := event{button, 4, 0}
+	in <- up
+	in <- event{motion, -12, 0}
+	in <- event{motion, 15, 0}
+	next, returned := target.moveBatch(point{14, 300}, <-in, in, true, set)
+	if !slices.Equal(positions, []point{{0, 300}, {8, 300}}) || next != up || returned != (event{}) || len(in) != 2 {
+		t.Fatalf("拖动轨迹或释放顺序错误: %v %v %v", positions, next, returned)
+	}
+	_, returned = target.moveBatch(positions[1], <-in, in, false, set)
+	if returned.Kind != leaveScreen || len(in) != 1 {
+		t.Fatalf("松开后越界未立即返回: %v", returned)
+	}
+}
+
+func TestMotionBurst(t *testing.T) {
+	target := pointerTarget{size: point{1919, 1079}, entry: left}
+	in := make(chan event, 64)
+	for range cap(in) {
+		in <- event{motion, 3, 1}
+	}
+	pos := point{10, 20}
+	calls := 0
+	for len(in) > 0 {
+		target.moveBatch(pos, <-in, in, true, func(p point) {
+			pos = p
+			calls++
+		})
+	}
+	if pos != (point{202, 84}) || calls != 4 {
+		t.Fatalf("64 帧连续位移落点 %v，系统移动次数 %d", pos, calls)
+	}
+}
+
 func TestMonitorPassages(t *testing.T) {
 	a := screens{{1, 0, 0, 2560, 1440, 125}, {2, -1920, 360, 1920, 1080, 100}}
 	b := screens{{1, 0, 0, 1920, 1080, 200}, {2, 0, -1080, 1920, 1080, 100}}
@@ -131,6 +175,20 @@ func TestDisplayFrame(t *testing.T) {
 	copy(payload[24:], payload[:24])
 	if _, err := readScreens(bytes.NewReader(payload), 2); err == nil {
 		t.Fatal("重复显示器")
+	}
+}
+
+// 常驻连接每秒检查一次屏幕，未变化的布局应复用已经发布的快照。
+func TestUnchangedDisplayAllocations(t *testing.T) {
+	var link displayLink
+	list := screens{{1, 0, 0, 1920, 1080, 100}}
+	link.publish(&link.local, list)
+	initial := link.local.Load()
+	allocs := testing.AllocsPerRun(10000, func() {
+		link.publish(&link.local, list)
+	})
+	if allocs != 0 || link.local.Load() != initial {
+		t.Fatalf("未变化的布局每次检查分配 %g 次", allocs)
 	}
 }
 

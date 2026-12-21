@@ -6,11 +6,13 @@ import (
 	"log"
 	"net"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"time"
 	"unsafe"
 
 	"github.com/egoist/mygo"
+	"github.com/egoist/mygo/ui"
 )
 
 // 装了 Hyper-V、WSL、Docker 的机器常有三四个私网地址：默认出口地址排在最前，
@@ -100,7 +102,7 @@ func update(message string, verify bool) {
 			tray.SetToolTip("TwinDesk · " + message)
 			disconnectItem.SetEnabled(current != nil || hasPeers())
 		}
-		if verify && hidden {
+		if verify && hidden.Load() {
 			showPanel()
 		}
 		return
@@ -151,7 +153,7 @@ func update(message string, verify bool) {
 		tray.SetToolTip("TwinDesk · " + message)
 		disconnectItem.SetEnabled(busy == 1)
 	}
-	if verify && hidden {
+	if verify && hidden.Load() {
 		showPanel()
 	}
 }
@@ -189,10 +191,29 @@ func start(addr string) {
 			}
 		})
 	}
+	// RunOnMain 会等待界面线程；读包和低级钩子都不能等窗口重绘或托盘响应。
+	post := mygo.RunOnMain
+	if mainPanelWindow != nil {
+		post = ui.Current().Post
+	}
+	var latencyQueued atomic.Bool
 	link.latency = func(rtt time.Duration) {
-		mygo.RunOnMain(func() {
-			if ctx.Err() == nil && (current == link || peersByEdge[link.direction] == link) {
-				update(fmt.Sprintf("网络延迟 %d ms", max(int64(1), rtt.Milliseconds())), false)
+		if panelInactive() || !latencyQueued.CompareAndSwap(false, true) {
+			return
+		}
+		post(func() {
+			defer latencyQueued.Store(false)
+			if panelInactive() || ctx.Err() != nil || (current != nil && current != link) {
+				return
+			}
+			if current != link && peersByEdge[link.direction] != link {
+				return
+			}
+			message := fmt.Sprintf("网络延迟 %d ms", max(int64(1), rtt.Milliseconds()))
+			if mainPanelWindow != nil {
+				mainPanel.status.Set(message)
+			} else {
+				setText.Call(status, uintptr(unsafe.Pointer(wide(message))))
 			}
 		})
 	}
@@ -219,9 +240,17 @@ func start(addr string) {
 				return nil
 			}
 			return control(ctx, link, in, out, func(msg string, ask bool) {
-				mygo.RunOnMain(func() {
-					if current == nil && peersByEdge[link.direction] == link {
-						update(msg, ask)
+				post(func() {
+					if ctx.Err() == nil && current == nil && peersByEdge[link.direction] == link {
+						// 跨屏只改变控制状态，无需重建连接列表、菜单和排列画布。
+						if mainPanelWindow == nil {
+							update(msg, ask)
+							return
+						}
+						mainPanel.status.Set(msg)
+						if tray != nil {
+							tray.SetToolTip("TwinDesk · " + msg)
+						}
 					}
 				})
 			})

@@ -32,7 +32,9 @@ func (l *displayLink) publish(dst *atomic.Pointer[screens], list screens) bool {
 	if prev != nil && slices.Equal(*prev, list) {
 		return false
 	}
-	dst.Store(&list)
+	// 每秒心跳都会检查显示器。只有布局变化时才为不可变快照分配切片头。
+	snapshot := list
+	dst.Store(&snapshot)
 	// 变化通知只负责唤醒接收端。合并重复通知，始终读取最新快照。
 	if prev != nil {
 		select {

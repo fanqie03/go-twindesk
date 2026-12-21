@@ -7,6 +7,7 @@ import (
 	"log"
 	"os/exec"
 	"runtime/debug"
+	"sync/atomic"
 	"syscall"
 
 	"github.com/egoist/mygo"
@@ -22,7 +23,8 @@ func githubCommand(ctx context.Context, args ...string) *exec.Cmd {
 var (
 	tray            *mygo.Tray
 	disconnectItem  *mygo.MenuItem
-	hidden          bool
+	hidden          atomic.Bool
+	minimized       atomic.Bool
 	emptyWorkingSet = syscall.NewLazyDLL("kernel32.dll").NewProc("K32EmptyWorkingSet")
 )
 
@@ -74,9 +76,16 @@ func initTray() {
 	mygo.App.OnWillQuit(func(*mygo.QuitEvent) { tray.Destroy() })
 }
 
+func panelInactive() bool {
+	return hidden.Load() || minimized.Load()
+}
+
 func showPanel() {
-	hidden = false
+	hidden.Store(false)
 	if mainPanelWindow != nil {
+		if mainPanelWindow.IsMinimized() {
+			mainPanelWindow.Restore()
+		}
 		mainPanelWindow.Show()
 		mainPanelWindow.Focus()
 	} else {
@@ -87,10 +96,9 @@ func showPanel() {
 }
 
 func hidePanel() {
-	if hidden {
+	if hidden.Swap(true) {
 		return
 	}
-	hidden = true
 	if mainPanelWindow != nil {
 		mainPanelWindow.Hide()
 	} else {

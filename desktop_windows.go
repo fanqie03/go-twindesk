@@ -3,9 +3,7 @@
 package main
 
 import (
-	"context"
 	"fmt"
-	"net"
 	"strings"
 
 	"github.com/egoist/mygo"
@@ -20,7 +18,6 @@ func init() {
 	hasReceiver = true
 	desktopUI = true
 	desktopPosition = true
-	startDesktop = startWindowsDiscovery
 	controllerControls = windowsControllerControls
 	desktopConnect = windowsPanelConnect
 	desktopDisconnect = windowsPanelDisconnect
@@ -46,35 +43,18 @@ func windowsPanelReady(p *panel) {
 	p.position.Set(edgeNames[direction])
 	syncSlots()
 	initTray()
+	// 托盘隐藏和最小化都暂停面板轮询，恢复时重新获取发现列表。
+	mainPanelWindow.OnMinimize(func() {
+		minimized.Store(true)
+		syncDiscovery()
+	})
+	mainPanelWindow.OnRestore(func() {
+		minimized.Store(false)
+		syncDiscovery()
+	})
+	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { stopDiscovery() })
 	update("准备连接", false)
-}
-
-func startWindowsDiscovery(p *panel) {
-	direction = loadLayout()
-	p.position.Set(edgeNames[direction])
-	socket, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
-	if err != nil {
-		p.status.Set("自动发现不可用；仍可手动输入 IPv4")
-		return
-	}
-	ctx, cancel := context.WithCancel(context.Background())
-	mygo.App.OnBeforeQuit(func(*mygo.QuitEvent) { cancel(); socket.Close() })
-	go func() {
-		err := discover(socket, func(list []peer) {
-			var labels []string
-			for _, item := range list {
-				labels = append(labels, item.name+"   ·   "+item.ip.String())
-			}
-			mygo.RunOnMain(func() {
-				if ctx.Err() == nil {
-					p.nearby.Set(strings.Join(labels, "\n"))
-				}
-			})
-		})
-		if err != nil && ctx.Err() == nil {
-			mygo.RunOnMain(func() { p.status.Set("局域网发现已停止，可手动输入 IPv4") })
-		}
-	}()
+	syncDiscovery()
 }
 
 func windowsControllerControls(p *panel) {

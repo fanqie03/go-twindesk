@@ -1,7 +1,9 @@
 package main
 
 import (
+	"errors"
 	"net"
+	"strings"
 	"unsafe"
 
 	"github.com/egoist/mygo"
@@ -28,6 +30,14 @@ func addChoice(combo uintptr, label string) {
 
 // 刷新时保留手动填写的地址。下拉列表第一项始终是提示文本。
 func showDevices(list []peer, hint string) {
+	if mainPanelWindow != nil {
+		labels := make([]string, 0, len(list))
+		for _, item := range list {
+			labels = append(labels, item.name+"   ·   "+item.ip.String())
+		}
+		mainPanel.nearby.Set(strings.Join(labels, "\n"))
+		return
+	}
 	devices = list
 	sendMessage.Call(deviceList, cbResetContent, 0, 0)
 	addChoice(deviceList, hint)
@@ -42,15 +52,25 @@ func showDevices(list []peer, hint string) {
 	sendMessage.Call(deviceList, cbSetCurSel, uintptr(selected), 0)
 }
 
-// 先同步关闭旧套接字，再允许新一轮发现。旧回调通过套接字身份检查丢弃。
-func syncDiscovery() {
+func discoveryFailed(message string) {
+	showDevices(nil, message)
 	if mainPanelWindow != nil {
-		return
-	} // 共享 MyGo 面板由 desktop_windows.go 管理发现列表。
-	if current != nil || hidden || closing {
+		mainPanel.status.Set(message)
+	}
+}
+
+func stopDiscovery() {
+	if scanner != nil {
+		scanner.Close()
+		scanner = nil
+	}
+}
+
+// 两种窗口共用发现套接字。停止时先关闭旧套接字，迟到的回调按套接字身份丢弃。
+func syncDiscovery() {
+	if current != nil || panelInactive() || closing {
 		if scanner != nil {
-			scanner.Close()
-			scanner = nil
+			stopDiscovery()
 			showDevices(nil, "发现已暂停")
 		}
 		return
@@ -60,7 +80,7 @@ func syncDiscovery() {
 	}
 	socket, err := net.ListenUDP("udp4", &net.UDPAddr{Port: port})
 	if err != nil {
-		showDevices(nil, "发现不可用，请手动输入 IPv4")
+		discoveryFailed("发现不可用，请手动输入 IPv4")
 		return
 	}
 	scanner = socket
@@ -78,14 +98,13 @@ func syncDiscovery() {
 				showDevices(list, hint)
 			})
 		})
-		if err != nil {
+		if err != nil && !errors.Is(err, net.ErrClosed) {
 			mygo.RunOnMain(func() {
 				if scanner != socket {
 					return
 				}
-				socket.Close()
-				scanner = nil
-				showDevices(nil, "发现已停止，请手动输入 IPv4")
+				stopDiscovery()
+				discoveryFailed("发现已停止，请手动输入 IPv4")
 			})
 		}
 	}()

@@ -75,6 +75,77 @@ func TestPairRequiresBothConfirmations(t *testing.T) {
 		}
 	}
 }
+
+// 填满接收队列后再放行消费者，最后一帧后没有心跳或按键替它触发刷新。
+func TestMotionTailWithoutHeartbeat(t *testing.T) {
+	local, remote := net.Pipe()
+	defer local.Close()
+	defer remote.Close()
+	ctx, cancel := context.WithTimeout(t.Context(), 2*time.Second)
+	defer cancel()
+	ready := make(chan int, 1)
+	drain := make(chan struct{})
+	peer := session{ctx: ctx}
+	peer.handle = func(ctx context.Context, in <-chan event, out chan<- event) error {
+		count := cap(in) + 1
+		ready <- count
+		select {
+		case <-drain:
+		case <-ctx.Done():
+			return ctx.Err()
+		}
+		for total := 0; total < count; {
+			select {
+			case e := <-in:
+				total += int(e.A)
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
+		return nil
+	}
+	done := make(chan error, 1)
+	go func() { done <- peer.transfer(local) }()
+	remote.SetWriteDeadline(time.Now().Add(time.Second))
+	var frame [12]byte
+	event{motion, 1, 0}.encode(&frame)
+	for range <-ready {
+		if _, err := remote.Write(frame[:]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	close(drain)
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(500 * time.Millisecond):
+		t.Fatal("队列恢复后未收到最后一段位移")
+	}
+}
+
+func TestInputBatchOrder(t *testing.T) {
+	events := []event{{motion, 10, 1}, {motion, -10, -1}, {button, 2, 0}, {motion, 3, 0}, {button, 4, 0}}
+	out := make(chan event, len(events))
+	for _, e := range events {
+		out <- e
+	}
+	var buf [4 * 12]byte
+	frames := encodeInputBatch(buf[:], <-out, out)
+	if len(frames) != len(buf) || len(out) != 1 {
+		t.Fatal("输入批次超出缓冲区或遗漏事件")
+	}
+	for i, want := range events[:4] {
+		if got := decodeFrame((*[12]byte)(frames[i*12:])); got != want {
+			t.Fatalf("%d: %v != %v", i, got, want)
+		}
+	}
+	if <-out != events[4] {
+		t.Fatal("鼠标释放顺序错误")
+	}
+}
+
 func TestRelease(t *testing.T) {
 	for _, down := range []event{{key, 162, 0}, {key, 163, 1}, {button, 2, 0}, {button, 8, 0}, {button, 32, 0}, {button, 128, 2}} {
 		up, ok := releaseFor(down)

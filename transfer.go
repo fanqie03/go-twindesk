@@ -9,7 +9,7 @@ import (
 	"time"
 )
 
-// 每秒心跳，连续 4 秒收不到数据即释放控制。读写各自复用一个固定长度帧。
+// 每秒心跳，连续 12 秒收不到完整帧即释放控制。
 func (s *session) transfer(c net.Conn) error {
 	ctx, cancel := context.WithCancel(s.ctx)
 	defer cancel()
@@ -37,7 +37,7 @@ func (s *session) transfer(c net.Conn) error {
 		defer s.sharing.Store(nil)
 	}
 	out := make(chan event, 512)
-	// 较小的接收队列限制输入积压；鼠标位移可合并，按键事件仍按序保留。
+	// 消费端腾出位置就立即交付，避免最后一段位移滞留至下次心跳。
 	in := make(chan event, 64)
 	echo := make(chan event, 4)
 	var pingSequence atomic.Int32
@@ -47,8 +47,6 @@ func (s *session) transfer(c net.Conn) error {
 		defer cancel()
 		var buf [12]byte
 		rx := incoming{peer: s}
-		var pending event
-		var pendingMotion bool
 		defer rx.clear()
 		for {
 			// 手机 Wi-Fi 在省电切换或信号重传时可能短暂静默；容忍瞬时抖动，
@@ -71,13 +69,6 @@ func (s *session) transfer(c net.Conn) error {
 				} else if e.B == 1 && e.A == pendingPing.Load() {
 					if sent := pingSent.Load(); sent != 0 && s.latency != nil {
 						s.latency(time.Since(time.Unix(0, sent)))
-					}
-				}
-				if pendingMotion {
-					select {
-					case in <- pending:
-						pendingMotion = false
-					default:
 					}
 				}
 				continue
@@ -103,38 +94,10 @@ func (s *session) transfer(c net.Conn) error {
 				s.stopped.Store(true)
 				return
 			}
-			// 原生桥接处理速度可能低于鼠标采样速度。队列满时把连续位移累加，
-			// 避免旧坐标排队造成越来越高的操作延迟；按钮和按键前必须先送出位移，
-			// 因而点击顺序与拖动语义仍保持不变。
-			if e.Kind == motion {
-				if pendingMotion {
-					pending.A += e.A
-					pending.B += e.B
-				} else {
-					pending = e
-					pendingMotion = true
-				}
-				select {
-				case in <- pending:
-					pendingMotion = false
-				default:
-				}
-				continue
-			}
-			if pendingMotion {
-				select {
-				case in <- pending:
-					pendingMotion = false
-				case <-ctx.Done():
-					return
-				}
-			}
-			if e.Kind != heartbeat {
-				select {
-				case in <- e:
-				case <-ctx.Done():
-					return
-				}
+			select {
+			case in <- e:
+			case <-ctx.Done():
+				return
 			}
 		}
 	}()
@@ -163,7 +126,7 @@ func (s *session) transfer(c net.Conn) error {
 		}
 		tick := time.NewTicker(time.Second)
 		defer tick.Stop()
-		var buf [12]byte
+		var buf [32 * 12]byte
 		for {
 			var e event
 			var data []byte
@@ -188,9 +151,9 @@ func (s *session) transfer(c net.Conn) error {
 				pingSent.Store(time.Now().UnixNano())
 				e = event{Kind: heartbeat, A: seq}
 			}
-			e.encode(&buf)
+			frames := encodeInputBatch(buf[:], e, out)
 			c.SetWriteDeadline(time.Now().Add(8 * time.Second))
-			if _, err := c.Write(buf[:]); err != nil {
+			if _, err := c.Write(frames); err != nil {
 				return
 			}
 			if len(data) > 0 {
@@ -206,4 +169,18 @@ func (s *session) transfer(c net.Conn) error {
 	return nil
 }
 
-// 保持旧版 12 字节小端协议，显式编解码避开每次鼠标移动的反射和临时分配。
+// 只取已经排队的输入，共用一次 TLS 写入。保留逐帧轨迹，快速折返时也能判断越界。
+// out 只有写协程消费，按快照取出一批后重新调度心跳与共享载荷。
+func encodeInputBatch(buf []byte, first event, out <-chan event) []byte {
+	first.encode((*[12]byte)(buf))
+	used := 12
+	if first.Kind == motion {
+		count := min(len(out), len(buf)/12-1)
+		for range count {
+			next := <-out
+			next.encode((*[12]byte)(buf[used:]))
+			used += 12
+		}
+	}
+	return buf[:used]
+}

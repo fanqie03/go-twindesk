@@ -28,15 +28,14 @@ func releaseFor(e event) (event, bool) {
 func receive(ctx context.Context, in <-chan event, out chan<- event) error {
 	defer physicalCoordinates()()
 	displays := displayContext(ctx)
-	var activeRoute *route
-	var layout screens
+	var target pointerTarget
 	var placement event
 	var changed <-chan struct{}
 	if displays != nil {
 		changed = displays.reconfigured
 	}
 	stale := func() bool {
-		return activeRoute != nil && (displays.local.Load() != activeRoute.local || displays.remote.Load() != activeRoute.remote)
+		return target.activeRoute != nil && (displays.local.Load() != target.activeRoute.local || displays.remote.Load() != target.activeRoute.remote)
 	}
 	var refresh <-chan time.Time
 	// 只记录本次远程输入按下的键，切回、断线及报错共用一条清理路径。
@@ -57,9 +56,6 @@ func receive(ctx context.Context, in <-chan event, out chan<- event) error {
 		case <-ctx.Done():
 		}
 	}
-	var size point
-	var entry edge
-	var touchpad bool
 	for {
 		var e event
 		select {
@@ -72,13 +68,41 @@ func receive(ctx context.Context, in <-chan event, out chan<- event) error {
 			}
 			continue
 		case <-refresh:
-			if touchpad && enabled {
+			if target.touchpad && enabled {
 				if list := enumerateScreens(); len(list) > 0 {
-					layout = list
+					target.layout = list
 				}
 			}
 			continue
 		case e = <-in:
+		}
+		if e.Kind == motion {
+			if !enabled {
+				continue
+			}
+			if stale() {
+				back(event{Kind: leave})
+				continue
+			}
+			if target.touchpad && displays != nil {
+				if local := displays.local.Load(); local != nil {
+					target.layout = *local
+				}
+			}
+			pos, ok := cursor()
+			if !ok {
+				return errors.New("无法读取鼠标位置")
+			}
+			next, returned := target.moveBatch(pos, e, in, len(held) != 0, move)
+			if returned.Kind != 0 {
+				back(returned)
+				continue
+			}
+			if next.Kind == 0 {
+				continue
+			}
+			// 批内读到的按键或控制帧在当前位置立即处理，不能越过它继续取位移。
+			e = next
 		}
 		switch e.Kind {
 		case placeScreens, placeWhole:
@@ -99,29 +123,29 @@ func receive(ctx context.Context, in <-chan event, out chan<- event) error {
 				back(event{Kind: leave})
 				continue
 			}
-			activeRoute = newRoute(local, remote, offset, whole)
-			layout = *local
+			target.activeRoute = newRoute(local, remote, offset, whole)
+			target.layout = *local
 			dest := point{e.A, e.B}
-			if _, ok := layout.at(dest); !ok || len(activeRoute.paths) == 0 {
+			if _, ok := target.layout.at(dest); !ok || len(target.activeRoute.paths) == 0 {
 				back(event{Kind: leave})
 				continue
 			}
-			touchpad = false
+			target.touchpad = false
 			move(dest)
 			enabled = true
 		case enter:
-			activeRoute = nil
+			target.activeRoute = nil
 			// 触控板没有物理屏幕边缘，保留当前光标并禁用越界返回。
-			touchpad = e.B == padMode
-			if touchpad {
+			target.touchpad = e.B == padMode
+			if target.touchpad {
 				// 移动设备不协商 v4，独立刷新桌面接收端的可用显示器。
 				if displays == nil && refresh == nil {
 					ticker := time.NewTicker(time.Second)
 					defer ticker.Stop()
 					refresh = ticker.C
 				}
-				layout = enumerateScreens()
-				if len(layout) == 0 {
+				target.layout = enumerateScreens()
+				if len(target.layout) == 0 {
 					return errors.New("无法读取显示器")
 				}
 				enabled = true
@@ -130,52 +154,13 @@ func receive(ctx context.Context, in <-chan event, out chan<- event) error {
 			if !edge(e.B).valid() {
 				return errors.New("无效屏幕方向")
 			}
-			entry = edge(e.B).opposite()
-			size = bounds()
-			move(entry.position(e.A, 8, size))
+			target.entry = edge(e.B).opposite()
+			target.size = bounds()
+			move(target.entry.position(e.A, 8, target.size))
 			enabled = true
 		case leave:
 			release()
 			enabled = false
-		case motion:
-			if !enabled {
-				continue
-			}
-			p, ok := cursor()
-			if !ok {
-				return errors.New("无法读取鼠标位置")
-			}
-			// 先判断是否越过入口边，再裁剪坐标，避免拖动或沿边移动时误切回。
-			nextPos := p.add(point{clamp(e.A, -65536, 65536), clamp(e.B, -65536, 65536)})
-			if touchpad {
-				if displays != nil {
-					if local := displays.local.Load(); local != nil {
-						layout = *local
-					}
-				}
-				move(layout.constrain(p, nextPos))
-				continue
-			}
-			if activeRoute != nil {
-				if stale() {
-					back(event{Kind: leave})
-					continue
-				}
-				if len(held) == 0 {
-					if home, ok := returnThrough(activeRoute.paths, p, nextPos); ok {
-						back(event{leaveScreen, home.x, home.y})
-						continue
-					}
-				}
-				move(layout.constrain(p, nextPos))
-				continue
-			}
-			distance := entry.distance(nextPos, size)
-			if distance <= 0 && distance < entry.distance(p, size) && len(held) == 0 {
-				back(event{leave, entry.ratio(nextPos, size), 0})
-			} else {
-				move(point{clamp(nextPos.x, 0, size.x), clamp(nextPos.y, 0, size.y)})
-			}
 		case character:
 			if !enabled || !utf8.ValidRune(e.A) || !typeRune(e.A) {
 				return errors.New("文本输入失败")
@@ -214,4 +199,56 @@ func receive(ctx context.Context, in <-chan event, out chan<- event) error {
 			return errors.New("无效事件")
 		}
 	}
+}
+
+type pointerTarget struct {
+	activeRoute *route
+	layout      screens
+	size        point
+	entry       edge
+	touchpad    bool
+}
+
+// 只消费已经积压的位移，不等下一帧。逐段裁剪并检测越界，避免直接相加吞掉折返。
+// 遇到转向先提交拐点，保留拖动手势；限制批量以便及时响应取消和热插拔。
+func (t *pointerTarget) moveBatch(pos point, e event, in <-chan event, held bool, set func(point)) (next, returned event) {
+	start := pos
+	remaining := min(len(in), 15)
+	for {
+		dest := pos.add(point{clamp(e.A, -65536, 65536), clamp(e.B, -65536, 65536)})
+		if t.activeRoute != nil && !held {
+			if home, ok := returnThrough(t.activeRoute.paths, pos, dest); ok {
+				returned = event{leaveScreen, home.x, home.y}
+				break
+			}
+		}
+		if t.touchpad || t.activeRoute != nil {
+			pos = t.layout.constrain(pos, dest)
+		} else {
+			distance := t.entry.distance(dest, t.size)
+			if !held && distance <= 0 && distance < t.entry.distance(pos, t.size) {
+				returned = event{leave, t.entry.ratio(dest, t.size), 0}
+				break
+			}
+			pos = point{clamp(dest.x, 0, t.size.x), clamp(dest.y, 0, t.size.y)}
+		}
+		if remaining == 0 {
+			break
+		}
+		remaining--
+		e = <-in
+		if e.Kind != motion {
+			next = e
+			break
+		}
+		delta := pos.sub(start)
+		if int64(delta.x)*int64(e.A) < 0 || int64(delta.y)*int64(e.B) < 0 {
+			set(pos)
+			start = pos
+		}
+	}
+	if pos != start {
+		set(pos)
+	}
+	return next, returned
 }
